@@ -229,3 +229,44 @@ describe('files in the person’s folder', () => {
     expect(undoneText({ restored: ['a.js'], removed: [], kept: ['b.js'] })).toBe('Undone: 1 file is back as it was before this run. Not changed in your folder, because you may have edited it since: “b.js”.');
   });
 });
+
+// Philip's screenshot 31 Dec: one question stopped a chain of parts, and the card said "Retry that task first" on each.
+describe('runEndMessage view', () => {
+  const ask = { kind: 'user_input', title: 'Menydesigner asks you: How does game.js call it?', agentId: 'm', agentName: 'Menydesigner' };
+  const dep = (after, title) => ({ kind: 'dependency', title: `Waiting for ${title} to pass. Retry that task first.`, after: [after] });
+  const chain = run('failed', [
+    task('a', 'done'),
+    task('s', 'blocked', { title: 'Fix sound', reason: ask }),
+    task('l', 'blocked', { title: 'Fix the game loop', dependsOn: ['s'], reason: dep('s', 'Fix sound') }),
+    task('n', 'blocked', { title: 'Fix networking', dependsOn: ['l'], reason: dep('l', 'Fix the game loop') }),
+  ], { autoReplan: { stopped: 'person' } });
+
+  it('reads as waiting for an answer, with each part saying what it waits for', () => {
+    const { view, text } = runEndMessage(chain);
+    expect(view.lead).toBe('Waiting for your answer. 1 of 4 parts are done.');
+    expect(view.asking).toBe(true);
+    expect(view.rows.map((r) => [r.title, r.state, r.note])).toEqual([
+      ['Part a', 'done', ''],
+      ['Fix sound', 'question', 'Menydesigner asks you'],
+      ['Fix the game loop', 'waiting', 'after “Fix sound”'],
+      ['Fix networking', 'waiting', 'after “Fix the game loop”'],
+    ]);
+    expect(view.rows.some((r) => /Retry that task first/.test(r.note))).toBe(false);
+    expect(view.action).toBe('Menydesigner needs an answer from you in this chat. Answer it and the work continues, including the 2 parts that wait for it.');
+    expect(text).toContain(view.action);
+    expect(text).not.toContain('(above)');
+  });
+
+  it('keeps a failed part red with its reason and caps the rows', () => {
+    const many = run('failed', [task('a', 'failed', { note: 'Tests failed' }), ...Array.from({ length: 9 }, (_, i) => task(`w${i}`, 'waiting'))]);
+    const { view } = runEndMessage(many);
+    expect(view.lead).toBe('Not finished. 0 of 10 parts are done.');
+    expect(view.rows[0]).toMatchObject({ state: 'failed', note: 'Tests failed' });
+    expect(view.rows).toHaveLength(8);
+    expect(view.more).toBe(2);
+  });
+
+  it('has no view when nothing is open', () => {
+    expect(runEndMessage(run('done', [task('a', 'done')])).view).toBeUndefined();
+  });
+});

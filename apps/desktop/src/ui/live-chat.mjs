@@ -1236,6 +1236,15 @@ function cardOf(q, runId) {
     status: q.status === 'answered' ? 'answered' : 'pending',
   };
 }
+// The question card's head: who asks, by name, and for which parts by their titles (the ids stay out of the person's
+// view). The titles come from the blocker line the runner writes, "Task t7 (Fix the sound) cannot continue without it."
+export function askerHead(m) {
+  const names = [...new Set((m?.askers || []).map((a) => a.agentName || a.agentId).filter(Boolean))];
+  const part = String(m?.blocker || '').match(/^Task \S+ \((.+)\) cannot continue without it\.?$/)?.[1] || null;
+  const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || 'A specialist';
+  return { who, part, waits: part ? `Only “${part}” waits for this. The rest of the team keeps working.` : m?.blocker ? `${m.blocker.replace(/\s+$/, '')} The rest of the team keeps working.` : null };
+}
+
 export function askersText(askers) {
   return (askers || []).map((a) => `${a.agentName || a.agentId} (task ${a.taskId})`).join(', ') || 'a specialist';
 }

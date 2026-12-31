@@ -20,7 +20,7 @@ const REASON_HELP = {
   model_unavailable: 'The model is not available. Choose another model for the agent, then ask me to continue.',
   limit: 'The request budget for this work is used up. Ask me to continue to give it a new budget.',
   access: 'Allow it in Computer access (the button on the task above), then press Retry there. Nothing was planned again.',
-  user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
+  user_input: 'An agent needs an answer from you in this chat. Answer it and the work continues.',
 };
 
 // Orqestra AI refused a task's request (orqestra-ai.ts REFUSALS: the credits are used up, a budget, too many requests).
@@ -217,6 +217,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   }
   if (buildLine) lines.push(buildLine);
   if (testLine) lines.push(testLine);
+  const facts = lines.length;
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
   const refusal = open.map(orqestraRefusal).find(Boolean);
@@ -226,13 +227,59 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   else if (run.needsPerson && run.summary) lines.push(run.summary);
   else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
   else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
+  else if (kind === 'user_input') lines.push(askLine(open));
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
   // Some parts failed while others only wait for the budget or for usage (main/team/runner.ts finish): both are said,
   // and the waiting ones continue with Resume (PR 712 review).
   const held = run.status === 'failed' && run.pause ? open.filter((t) => t.reason?.kind === 'limit' || t.reason?.kind === 'usage_limit') : [];
   if (held.length) lines.push(`${held.length === 1 ? `“${String(held[0].title).slice(0, 80)}” waits` : `${held.length} parts wait`} for ${run.pause.reason === 'usage' ? 'usage to be available again' : 'more budget'}: Resume continues ${held.length === 1 ? 'it' : 'them'}.${resumeAtText(run.pause) ? ` ${resumeAtText(run.pause)}` : ''}`);
-  return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
+  const tone = open.length ? 'failed' : 'unverified';
+  if (!open.length) return { tone, text: lines.join(' ') };
+  // The same facts for the card, laid out: one lead line, a row per part, and what to do (TeamRun.jsx RunEnd).
+  const action = lines.slice(facts).join(' ');
+  const checks = [buildLine, testLine].filter(Boolean);
+  return { tone, text: lines.join(' '), view: endView(tasks, { done: done.length + unverified.length, total, checks, action }) };
+}
+
+// Who waits for the person: the agents whose parts stopped for an answer, named once.
+const askers = (open) => [...new Set(open.filter((t) => t.reason?.kind === 'user_input').map((t) => t.reason.agentName).filter(Boolean))];
+function askLine(open) {
+  const who = askers(open);
+  const waiting = open.filter((t) => t.reason?.kind === 'dependency' || ['waiting', 'queued'].includes(t.status)).length;
+  const lead = who.length ? `${plainList(who)} ${who.length === 1 ? 'needs' : 'need'} an answer from you in this chat.` : 'An agent needs an answer from you in this chat.';
+  return `${lead} Answer it and the work continues${waiting ? `, including the ${waiting === 1 ? 'part that waits' : `${waiting} parts that wait`} for it` : ''}.`;
+}
+
+// One row per part for the end card: what is finished, what needs the person, and what waits for which part. A part that
+// only waits for another one says which, instead of a "Retry that task first" on every row of a chain.
+const END_ROWS = 8;
+function endView(tasks, { done, total, checks, action }) {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const short = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  const firstOpen = (ids) => (ids || []).map((d) => byId.get(d)).find((d) => d && openTask(d));
+  const row = (t) => {
+    const base = { id: String(t.id), title: String(t.title || t.id) };
+    if (t.status === 'done') return { ...base, state: 'done', note: '' };
+    if (t.status === 'unverified') return { ...base, state: 'done', note: 'not reviewed' };
+    if (t.reason?.kind === 'user_input') return { ...base, state: 'question', note: t.reason.agentName ? `${t.reason.agentName} asks you` : 'needs your answer' };
+    const dep = t.reason?.kind === 'dependency' || ['waiting', 'queued'].includes(t.status) ? firstOpen(t.reason?.after?.length ? t.reason.after : t.dependsOn) : null;
+    if (dep) return { ...base, state: 'waiting', note: `after “${short(dep.title, 40)}”` };
+    if (['waiting', 'queued'].includes(t.status)) return { ...base, state: 'waiting', note: 'not started' };
+    if (t.status === 'stopped') return { ...base, state: 'blocked', note: 'stopped' };
+    const said = orqestraRefusal(t) || orqestraFailure(t);
+    return { ...base, state: t.status === 'failed' ? 'failed' : 'blocked', note: short(said || t.reason?.title || t.note || (t.status === 'failed' ? 'did not pass' : 'blocked'), 90) };
+  };
+  const rows = tasks.map(row);
+  const asking = rows.some((r) => r.state === 'question');
+  return {
+    lead: `${asking ? 'Waiting for your answer' : 'Not finished'}. ${done} of ${total} parts are done.`,
+    asking,
+    rows: rows.slice(0, END_ROWS),
+    more: Math.max(0, rows.length - END_ROWS),
+    checks,
+    action,
+  };
 }
 
 // What happened on GitHub after the run (main/github/publish.ts), in one plain sentence. ask: the person's yes is needed.

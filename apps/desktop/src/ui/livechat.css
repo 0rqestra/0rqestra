@@ -1906,3 +1906,38 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .find-button:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:1px}
 ::highlight(orq-find){background-color:light-dark(#fde68a,#7c5e10)}
 ::highlight(orq-find-active){background-color:light-dark(#f59e0b,#d97706);color:#141414}
+/* A specialist's open question (AgentQuestion.jsx): a card that clearly asks something of the person, with who asks
+   and for which part on top, the question in plain text, the why muted, and a full-width answer field. Answered
+   questions fall back to a quiet card. */
+.messages .agent-question{max-width:100%;border:1px solid var(--shell-line);border-radius:12px;padding:12px 14px;background:var(--shell-card)}
+.messages .agent-question.is-open{border-color:var(--orq-accent-line);background:color-mix(in srgb,var(--orq-accent-soft) 55%,var(--shell-card))}
+.aq-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12.5px;color:var(--shell-muted)}
+.aq-badge{flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--orq-accent-soft);color:var(--orq-accent-text)}
+.agent-question.is-open .aq-badge{background:var(--orq-accent);color:var(--orq-on-accent)}
+.aq-who{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}
+.aq-who strong{color:var(--shell-text);font-weight:600}
+.aq-part{color:var(--shell-muted)}
+.agent-question .message-body>p.aq-question{margin:0 0 4px;font-size:15px;line-height:1.5;font-weight:500;color:var(--shell-text)}
+.agent-question .message-body>p.aq-why{margin:0 0 10px;font-size:13px;line-height:1.5;color:var(--shell-muted)}
+.agent-question-answer{display:flex;flex-direction:column;align-items:stretch;gap:8px}
+.agent-question-answer>.button{align-self:flex-start;text-align:left}
+.aq-form{display:flex;flex-direction:column;gap:6px;border:1px solid var(--shell-line);border-radius:10px;padding:8px 8px 6px 10px;background:var(--shell-bg)}
+.aq-form:focus-within{border-color:var(--orq-accent)}
+.aq-form textarea{width:100%;min-height:40px;resize:vertical;border:0;outline:0;padding:0;background:transparent;color:var(--shell-text);font:inherit;font-size:14px;line-height:1.5}
+.aq-form-actions{display:flex;justify-content:flex-end;gap:6px}
+.aq-form .primary-button{background:var(--orq-accent);border-color:var(--orq-accent);color:var(--orq-on-accent)}
+.aq-form .primary-button:disabled{opacity:.45;cursor:default}
+.aq-waits{margin:0;font-size:12px;color:var(--shell-muted)}
+/* A run that needs the person (TeamRun.jsx RunEnd): the state, the parts as a checklist, then what to do. */
+.run-end{margin:6px 0;display:flex;flex-direction:column;gap:6px}
+.run-end-lead{margin:0;font-size:14px;font-weight:600;color:var(--shell-text)}
+.run-end.is-asking .run-end-lead{color:var(--orq-accent-text)}
+.run-end-parts{list-style:none;margin:0;padding:0;display:grid;gap:3px}
+.run-end-check{margin:0;font-size:13px;color:var(--shell-muted)}
+.run-end-action{margin:0;font-size:13px;line-height:1.5;color:var(--shell-text)}
+.rc-question .rc-mark,.rc-question .rc-meta{color:var(--orq-accent-text)}
+.rc-question .rc-title{font-weight:600}
+.rc-waiting .rc-title{color:var(--shell-muted)}
+.agent-question .agent-question-result{padding-top:8px;border-top:1px solid var(--shell-line)}
+.agent-question .agent-question-result p{margin:0;font-size:13.5px;line-height:1.5}
+.agent-question .agent-question-actions{display:flex;gap:6px}

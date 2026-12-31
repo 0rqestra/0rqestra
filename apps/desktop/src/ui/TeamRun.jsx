@@ -318,23 +318,46 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 }
 
 // The plan as a live checklist while the team works (calm-run.mjs): done, in progress (and by whom), waiting.
-const CHECK_WORD = { done: 'Done', active: 'In progress', waiting: 'Waiting', failed: 'Did not pass', blocked: 'Blocked' };
+const CHECK_WORD = { done: 'Done', active: 'In progress', waiting: 'Waiting', failed: 'Did not pass', blocked: 'Blocked', question: 'Needs your answer' };
+const RC_MARK = {
+  done: <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>,
+  failed: <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>,
+  question: <svg viewBox="0 0 16 16" width="14" height="14"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M6.4 6.3a1.7 1.7 0 1 1 2.4 1.5c-.5.3-.8.6-.8 1.2" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/><circle cx="8" cy="11.2" r=".9" fill="currentColor"/></svg>,
+};
+function ChecklistRow({ r }) {
+  const meta = [r.who, r.model, r.note].filter(Boolean).join(' · ');
+  return (
+    <li className={`rc-item rc-${r.state}`}>
+      <span className="rc-mark" aria-hidden="true">{RC_MARK[r.state] || (r.state === 'active' ? <i className="rc-spin"/> : <i className="rc-dot"/>)}</span>
+      <span className="rc-title">{r.title}</span>
+      <span className="rc-sr">{CHECK_WORD[r.state]}</span>
+      {meta && <span className="rc-meta" title={meta}>{meta}</span>}
+    </li>
+  );
+}
 function RunChecklist({ run, nameOf }) {
   const list = runChecklist(run, nameOf);
   if (list.total < 2) return null;
   return (
     <div className="run-checklist" role="group" aria-label={`Plan: ${list.done} of ${list.total} parts done`}>
-      <ul>
-        {list.rows.map((r) => (
-          <li key={r.id} className={`rc-item rc-${r.state}`}>
-            <span className="rc-mark" aria-hidden="true">{r.state === 'done' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg> : r.state === 'active' ? <i className="rc-spin"/> : r.state === 'failed' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg> : <i className="rc-dot"/>}</span>
-            <span className="rc-title">{r.title}</span>
-            <span className="rc-sr">{CHECK_WORD[r.state]}</span>
-            {(r.who || r.model || r.note) && <span className="rc-meta" title={[r.who, r.model, r.note].filter(Boolean).join(' · ')}>{[r.who, r.model, r.note].filter(Boolean).join(' · ')}</span>}
-          </li>
-        ))}
-      </ul>
+      <ul>{list.rows.map((r) => <ChecklistRow key={r.id} r={r} />)}</ul>
       {list.more > 0 && <p className="rc-more">and {list.more} more under Details</p>}
+    </div>
+  );
+}
+
+// A run that needs the person, laid out instead of one long sentence (calm-run.mjs endView): the state in one line,
+// each part with what it waits for, and what to do. Waiting for an answer reads as a question, not as a failure.
+function RunEnd({ end, fallback }) {
+  const v = end?.view;
+  if (!v) return <p className="chat-work-notice" role="status">{end?.text || fallback}</p>;
+  return (
+    <div className={`run-end${v.asking ? ' is-asking' : ''}`} role="status">
+      <p className="run-end-lead">{v.lead}</p>
+      <ul className="run-checklist run-end-parts">{v.rows.map((r) => <ChecklistRow key={r.id} r={r} />)}</ul>
+      {v.more > 0 && <p className="rc-more">and {v.more} more under Details</p>}
+      {v.checks.map((c) => <p key={c} className="run-end-check">{c}</p>)}
+      {v.action && <p className="run-end-action">{v.action}</p>}
     </div>
   );
 }
@@ -363,7 +386,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
-      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run, { rest })?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
+      {attention && <RunEnd end={runEndMessage(run, { rest })} fallback={run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.'} />}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       {running && run.mode?.why && <p className="run-mode" role="note">{run.mode.why}</p>}
       {running && <RunChecklist run={run} nameOf={nameOf} />}

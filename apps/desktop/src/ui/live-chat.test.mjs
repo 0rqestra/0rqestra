@@ -1557,3 +1557,16 @@ describe('request count on the run card', () => {
     expect(requestsText(run)).toBe('1 of 100 requests');
   });
 });
+
+import { askerHead } from './live-chat.mjs';
+describe('askerHead', () => {
+  it('names who asks and the part by its title, never the task id', () => {
+    const h = askerHead({ askers: [{ taskId: 't7', agentName: 'Menydesigner' }], blocker: 'Task t7 (Fix sound and animation) cannot continue without it.' });
+    expect(h).toEqual({ who: 'Menydesigner', part: 'Fix sound and animation', waits: 'Only “Fix sound and animation” waits for this. The rest of the team keeps working.' });
+    expect(JSON.stringify(h)).not.toContain('t7');
+  });
+  it('joins several askers and copes with no blocker', () => {
+    expect(askerHead({ askers: [{ agentName: 'Ada' }, { agentName: 'Bo' }, { agentName: 'Ada' }] })).toEqual({ who: 'Ada and Bo', part: null, waits: null });
+    expect(askerHead({}).who).toBe('A specialist');
+  });
+});
