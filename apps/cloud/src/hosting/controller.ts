@@ -629,7 +629,15 @@ export class HostingController {
       if (excess) live = null;
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
       const trouble = savedTrouble(i.trouble);
-      this.entries.set(i.project, { state: live ? "running" : trouble.failed ? "failed" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood, lastError: trouble.error, failure: trouble.failure, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: excess || (!live && !trouble.failed && i.asleep === true), verification: savedVerification(i.verification) });
+      const entry: Entry = { state: live ? "running" : trouble.failed ? "failed" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood, lastError: trouble.error, failure: trouble.failure, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: excess || (!live && !trouble.failed && i.asleep === true), verification: savedVerification(i.verification) };
+      this.entries.set(i.project, entry);
+      // An earlier worker cleared the warning when it started a failed version again, and saved it so. It is said again, and since
+      // how that version came to run is not known, it counts as chosen by a person: nothing repairs it unasked.
+      const kept = versions.find((v) => v.version === lastGood);
+      if (!trouble.error && !trouble.failure && kept?.verification === "failed") {
+        kept.byHand = true;
+        this.tellChecks(entry, kept.version);
+      }
       n++;
     }
     return n;

@@ -35,6 +35,8 @@ describe("acceptance checks written by the team", () => {
   it("says how to match an item of a list, that the server's state is shared, and that a mixed check is refused", () => {
     const rules = VERIFY_RULES.replace(/\s+/g, " ");
     expect(rules).toContain('{"contains": {"slot": 2}}');
+    expect(rules).toContain('{"players": {"contains": {"slot": 2}}}');
+    expect(rules).toMatch(/never as the whole "wait"/);
     expect(rules).toMatch(/same running server/);
     expect(rules).toMatch(/never expect an empty server/i);
     expect(rules).toMatch(/whole file is refused/);

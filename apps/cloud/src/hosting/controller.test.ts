@@ -311,6 +311,21 @@ describe("the Hosting Controller", () => {
       expect(await second.restart("padel")).toMatchObject({ lastError: "Version 1 is running, but it failed its checks.", failure: { kind: "checks", attempt: 1 } });
     });
 
+    it("says again that the running version failed its checks when a saved state had lost the warning", async () => {
+      const first = make({ check: () => Promise.resolve(own("failed")) });
+      const s = await first.deploy("padel", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(first.snapshot())) as { entries: Record<string, unknown>[] };
+      const read = () => {
+        const next = make();
+        next.restore(saved);
+        return next.status("padel");
+      };
+      expect(read()).toMatchObject({ lastError: s.lastError, failure: s.failure });
+      // What a worker saved after a restart or rollback had cleared the warning. How it came to run is not known, so nothing repairs it unasked.
+      delete saved.entries[0]!.trouble;
+      expect(read()).toMatchObject({ state: "running", lastError: s.lastError, failure: { kind: "checks", attempt: 1, byHand: true } });
+    });
+
     it("starts a version afresh after the project's own criteria have played with it, and only then", async () => {
       await make({ check: () => Promise.resolve({ state: "basic", checks: [own("passed", "app-home").checks[0]!] }) }).deploy("padel", src(), nodePlan);
       expect(serves()).toBe(1);

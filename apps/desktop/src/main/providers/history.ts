@@ -111,6 +111,7 @@ export const VERIFY_RULES = [
   "an item of a list that is a text; it never looks inside objects). For a list of objects, name the fields one item must have:",
   "{\"players\": {\"contains\": {\"slot\": 2}}} passes when one player has slot 2, and {\"contains\": {\"slot\": 2, \"name\": \"Bo\"}}",
   "needs both on the same player, each exactly equal.",
+  "Put {\"contains\": ...} on the field that is the list, never as the whole \"wait\", \"latest\" or \"expect\" when the message is an object.",
   "All checks run one after another against the same running server, which may also keep data from earlier runs: never expect an",
   "empty server, a count from zero or an exact total. Each check makes what it needs (a new lobby, its own names) and checks that.",
   "A saved value is used as ${name}. For multiplayer: two players meet in one lobby, each sees what the other does, one comes back",

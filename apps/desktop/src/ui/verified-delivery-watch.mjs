@@ -53,8 +53,12 @@ async function send(app, ctx, view, failure, back) {
   return plan;
 }
 
+// Where the plan for a failure is kept. A version a person chose to run again (byHand, told anew each time it is put back) is kept
+// apart from the repair that was sent when it first failed: nothing has been sent about this time.
+const planKey = (app, failure) => `${app.id}:${failure.attempt}${failure.byHand ? `:${failure.at}` : ''}`;
+
 async function decide(app, ctx, view, failure) {
-  const key = `${app.id}:${failure.attempt}`;
+  const key = planKey(app, failure);
   const settled = ctx.memory.plans.get(key);
   // Asked, and it did not finish: said so, and only the person sends it again.
   if (settled?.act === 'repair' && ctx.stalled) return { act: 'ask', why: 'stalled' };
@@ -103,6 +107,6 @@ export async function repairNow(app, ctx) {
   const failure = view && failureOf(view);
   if (!failure || !ctx.canSend || !ctx.canEdit) return null;
   const plan = await send(app, ctx, view, failure, await lost(app, ctx, failure));
-  if (plan) ctx.memory.plans.set(`${app.id}:${failure.attempt}`, plan);
+  if (plan) ctx.memory.plans.set(planKey(app, failure), plan);
   return plan;
 }

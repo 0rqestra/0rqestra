@@ -53,6 +53,30 @@ describe('a version that failed', () => {
     expect(s.sent).toHaveLength(1);
   });
 
+  it('says a person chose it, not that it is repairing, when a version that was sent for repair is rolled back to', async () => {
+    let view = failed();
+    const s = setup(() => view);
+    await s.look();
+    const chosen = (at) => failed({ failure: { ...failed().failure, at, byHand: true } });
+    view = chosen(20);
+    const seen = await s.look();
+    expect(seen[APP.id]).toMatchObject({ plan: { act: 'ask', why: 'by_hand' }, stage: { stage: 'failed' } });
+    s.ctx.stalled = true;
+    expect((await s.look())[APP.id].plan).toEqual({ act: 'ask', why: 'by_hand' });
+    s.ctx.stalled = false;
+    expect(s.sent).toHaveLength(1);
+    expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
+    // Asked for by the person, it says so for as long as that is the version they chose.
+    s.ctx.canSend = true;
+    await repairNow(APP, s.ctx);
+    expect((await s.look())[APP.id].plan).toMatchObject({ act: 'repair' });
+    expect(s.sent).toHaveLength(2);
+    // Chosen again later: nothing has been sent since.
+    view = chosen(30);
+    expect((await s.look())[APP.id].plan).toEqual({ act: 'ask', why: 'by_hand' });
+    expect(s.sent).toHaveLength(2);
+  });
+
   it('stops at the number of attempts the project chose', async () => {
     const before = { claimed: true, recent: [{ attempt: 2, signature: 'checks:join-by-code' }, { attempt: 1, signature: 'build:other' }] };
     const one = setup(failed(), { claim: before, ctx: { maxRepairs: 1 } });
