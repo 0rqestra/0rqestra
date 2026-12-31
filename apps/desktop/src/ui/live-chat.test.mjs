@@ -1562,7 +1562,7 @@ import { askerHead } from './live-chat.mjs';
 describe('askerHead', () => {
   it('names who asks and the part by its title, never the task id', () => {
     const h = askerHead({ askers: [{ taskId: 't7', agentName: 'Menydesigner' }], blocker: 'Task t7 (Fix sound and animation) cannot continue without it.' });
-    expect(h).toEqual({ who: 'Menydesigner', part: 'Fix sound and animation', waits: 'Only “Fix sound and animation” waits for this. The rest of the team keeps working.' });
+    expect(h).toEqual({ who: 'Menydesigner', part: 'Fix sound and animation', waits: 'Your answer goes to Menydesigner, and “Fix sound and animation” continues.' });
     expect(JSON.stringify(h)).not.toContain('t7');
   });
   it('joins several askers and copes with no blocker', () => {

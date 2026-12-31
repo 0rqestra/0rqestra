@@ -1242,7 +1242,7 @@ export function askerHead(m) {
   const names = [...new Set((m?.askers || []).map((a) => a.agentName || a.agentId).filter(Boolean))];
   const part = String(m?.blocker || '').match(/^Task \S+ \((.+)\) cannot continue without it\.?$/)?.[1] || null;
   const who = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || 'A specialist';
-  return { who, part, waits: part ? `Only “${part}” waits for this. The rest of the team keeps working.` : m?.blocker ? `${m.blocker.replace(/\s+$/, '')} The rest of the team keeps working.` : null };
+  return { who, part, waits: part ? `Your answer goes to ${who}, and “${part}” continues.` : m?.blocker ? `${m.blocker.replace(/\s+$/, '')} Your answer goes to ${who}.` : null };
 }
 
 export function askersText(askers) {
