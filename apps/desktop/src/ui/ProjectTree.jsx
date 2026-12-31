@@ -179,6 +179,13 @@ const ProductIcon = ({ kind }) => (
   </svg>
 );
 
+// A working agent's status line, like a terminal's: a spinner, what it does now, and for how long. Only this line
+// ticks every second, so a working tree does not draw itself again each second.
+function Doing({ doing, since }) {
+  const now = useNow(true);
+  return <span className="pt-doing"><i className="pt-spin" aria-hidden="true"/><span className="pt-doing-what">{doing}</span>{since ? <time>{elapsed(Math.max(0, now - since))}</time> : null}</span>;
+}
+
 const initial = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
 const PRESENCE_TEXT = { online: 'Online', away: 'Away', offline: 'Offline', connecting: 'Connecting…', reconnecting: 'Reconnecting…', unavailable: 'Status unavailable' };
 
@@ -461,6 +468,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     let name = '';
     let line = '';
     let extra = null;
+    let doing = null;
     if (item.kind === 'person') {
       cls += ` is-${d.presence}${d.asked ? ' is-asked' : ''}`;
       // Orqestra waits for this person's answer to its question: a question mark on their face, and their box pulses.
@@ -485,6 +493,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       name = d.name;
       line = d.state === 'past' ? `Done · ${d.line}` : d.line;
       if (d.lead && d.state !== 'past') extra = <span className="pt-lead">Lead</span>;
+      if (d.doing) doing = <Doing doing={d.doing} since={d.since}/>;
     } else if (item.kind === 'gh') {
       cls += ` is-${d.state}`;
       icon = <span className="pt-ic pt-gh-ic"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 7.2v9.6M18 10.2c0 4-6 3.4-11 7"/></svg></span>;
@@ -502,10 +511,11 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     const off = item.kind === 'fam' && !d.connected;
     return (
       <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
-        <button type="button" className={cls} aria-pressed={picked === item.id} title={[name, typeof line === 'string' ? line : d.line].filter(Boolean).join(' · ')} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={[name, typeof line === 'string' ? line : d.line, d.doing].filter(Boolean).join(' · ')} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
           {icon}
           <span className="pt-text"><span className="pt-name">{name}</span>{line && <span className="pt-line">{line}</span>}</span>
           {extra}
+          {doing}
         </button>
         {item.kind === 'fam' && d.earlier > 0 && !gone && (
           <button type="button" className={`pt-hist${layout.narrow && Math.abs(at.x - WORLD.mid) > 1 ? (at.x < WORLD.mid ? ' is-left' : ' is-right') : ''}`} aria-expanded={picked === item.id} title={`Show the ${d.earlier} finished jobs`} onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id); }}>

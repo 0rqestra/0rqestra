@@ -377,7 +377,7 @@ main:has(.page:target) .chat-view{display:none}
 .pt-box{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--pt-card);border:1px solid var(--pt-line);border-radius:12px;box-shadow:var(--pt-shadow);color:var(--shell-text);font:inherit;text-align:left;cursor:pointer;
   animation:pt-in .6s cubic-bezier(.2,.8,.2,1) backwards;transition:opacity .6s ease,transform .6s cubic-bezier(.2,.8,.2,1),border-color .4s ease,box-shadow .4s ease}
 .pt-box{box-sizing:border-box}
-.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:108px}
+.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:66px}.pt-prod{height:108px}
 @keyframes pt-in{from{opacity:0;transform:translate(-50%,-50%) scale(.6)}}
 .pt-text{display:flex;flex-direction:column;min-width:0;flex:1}
 .pt-name{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

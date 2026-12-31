@@ -31,7 +31,7 @@
 /* Boxes move in steps the view draws (useMoving in ProjectTree.jsx), with their lines; no CSS transition here. Each
    box has the exact height the layout gives it (BOX in project-tree.mjs), so a line ends on its border. */
 .pt-box{box-sizing:border-box}
-.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:108px}
+.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:66px}.pt-prod{height:108px}
 .pt-box:focus-visible{outline:2px solid var(--pt-violet);outline-offset:2px}
 .pt-box.is-leaving,.pt-fam.is-off.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
 @keyframes pt-in{from{opacity:0;transform:translate(-50%,-50%) scale(.6)}}
@@ -191,3 +191,13 @@
 /* In the project's tree panel the panel's own buttons float over the top right corner: the details card opens under
    them instead of behind them. */
 .tree-panel .pt-details{top:50px;max-height:calc(100% - 62px);overflow-y:auto}
+/* A working agent's status line (Doing, ProjectTree.jsx): spinner, what it does now, for how long. */
+.pt-agent:has(.pt-doing){flex-wrap:wrap;align-content:center;row-gap:4px}
+.pt-doing{flex-basis:100%;display:flex;align-items:center;gap:6px;padding-top:4px;border-top:1px solid var(--pt-line);font-size:11px;line-height:14px;color:var(--shell-text);min-width:0}
+.pt-doing-what{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-doing time{flex:none;color:var(--shell-muted);font-variant-numeric:tabular-nums}
+.pt-spin{flex:none;width:9px;height:9px;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--pt-violet) 30%,transparent);border-top-color:var(--pt-violet);animation:pt-spin .9s linear infinite}
+.pt-agent.is-review .pt-spin{border-color:color-mix(in srgb,var(--pt-gold) 30%,transparent);border-top-color:var(--pt-gold)}
+@keyframes pt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.pt-spin{animation:none;border-color:var(--pt-violet)}}
+.pt-agent.is-past{height:52px}

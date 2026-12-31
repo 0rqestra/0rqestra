@@ -944,3 +944,35 @@ describe('two fingers on the tree', () => {
     expect(readFileSync(new URL('./tree.css', import.meta.url), 'utf8')).toMatch(/\.project-tree\{[^}]*touch-action:none/);
   });
 });
+
+import { agentDoing } from './project-tree.mjs';
+// Philip 31 Dec: the tree said only which AI worked; each working box now says what it does, like a status line.
+describe('agentDoing', () => {
+  it('names the file being written or edited, from the answer so far', () => {
+    expect(agentDoing({ text: 'Plan: fix it.\n<orqestra-file path="src/game.js">\nconst a = 1;' })).toBe('Writing game.js');
+    expect(agentDoing({ text: '<orqestra-file path="a.js">\nx\n</orqestra-file>\n<orqestra-edit path="web\\\\menu.css">\n' })).toBe('Editing menu.css');
+    expect(agentDoing({ text: '<orqestra-file path="a.js">\nx\n</orqestra-file>\nDone.' })).toBe('Finishing up');
+  });
+  it('uses the provider signs of life before anything is written', () => {
+    expect(agentDoing({})).toBe('Reading the task');
+    expect(agentDoing({ slow: { activity: 'tool' } })).toBe('Exploring the code');
+    expect(agentDoing({ slow: { activity: 'thinking' } })).toBe('Thinking it through');
+    expect(agentDoing({ text: 'x', slow: { checking: true } })).toBe('Quiet, checking on it');
+    expect(agentDoing({ waitingContext: true })).toBe('Waiting for files');
+    expect(agentDoing({ text: 'I will change the loop.' })).toBe('Writing its answer');
+  });
+  it('says where a review is', () => {
+    expect(agentDoing({ review: true })).toBe('Reading the work');
+    expect(agentDoing({ review: true, text: 'Looks fine so far' })).toBe('Checking the work');
+    expect(agentDoing({ review: true, text: 'ok <orqestra-review>{"approved":' })).toBe('Writing its verdict');
+  });
+  it('puts it on the working box only', () => {
+    const run = { id: 'r', status: 'running', tasks: [{ id: 't1', title: 'Fix the loop', status: 'working' }, { id: 't2', title: 'Menu', status: 'done' }], slow: [],
+      outputs: [{ taskId: 't1', agentId: 'a', kind: 'work', attempt: 1, model: 'sonnet', tool: 'claude', text: '<orqestra-file path="loop.js">\n', done: false, startedAt: 1000, at: 2000 },
+        { taskId: 't2', agentId: 'b', kind: 'work', attempt: 1, model: 'sonnet', tool: 'claude', text: 'ok', done: true, startedAt: 1000, at: 61000 }] };
+    const tree = projectTree({ messages: [{ id: 'm', kind: 'team', run }] });
+    const live = tree.work.find((w) => w.taskId === 't1');
+    expect(live).toMatchObject({ line: 'Fix the loop', doing: 'Writing loop.js' });
+    expect(tree.work.some((w) => w.taskId === 't2')).toBe(false);
+  });
+});

@@ -90,6 +90,30 @@ export const LIVE_PLAN_TITLE = 'Writing a plan';
 // The title of a teammate's reply that ended with a question for them (ASK_TITLE, live-work.ts): sent as "blocked".
 export const LIVE_ASK_TITLE = 'Waiting for an answer';
 
+// What a working agent is doing right now, in a few words, for its box in the tree (like a status line): read from
+// what it has written so far (its answer opens a block per file it writes, prompts.ts) and from the provider's own
+// signs of life while nothing is written yet (run.slow). Never a guess beyond those.
+const OPEN_FILE = /<orqestra-(file|edit) path="([^"]{1,200})">/g;
+const fileName = (path) => String(path).split(/[\\/]/).filter(Boolean).pop() || String(path);
+export function agentDoing({ text = '', review = false, slow = null, waitingContext = false } = {}) {
+  if (waitingContext) return 'Waiting for files';
+  if (slow?.checking) return 'Quiet, checking on it';
+  const t = typeof text === 'string' ? text : '';
+  if (review) return t.includes('<orqestra-review>') ? 'Writing its verdict' : t.trim() ? 'Checking the work' : 'Reading the work';
+  let last = null;
+  for (const m of t.matchAll(OPEN_FILE)) last = m;
+  if (last) {
+    const open = !t.slice(last.index).includes(`</orqestra-${last[1]}>`);
+    if (open) return `${last[1] === 'edit' ? 'Editing' : 'Writing'} ${fileName(last[2])}`;
+    return 'Finishing up';
+  }
+  if (/<\/orqestra-(file|edit)>/.test(t)) return 'Finishing up';
+  if (t.trim()) return t.length >= 5000 ? 'Writing code' : 'Writing its answer';
+  if (slow?.activity === 'tool') return 'Exploring the code';
+  if (slow?.activity === 'thinking') return 'Thinking it through';
+  return 'Reading the task';
+}
+
 // The model's name on its box, without the family's name (the logo says it): "Sonnet 5.5", "GPT-6.2 Sol".
 export const shortName = (model, fallback) => (modelLabel(model) || fallback || 'AI').replace(/^(Claude|Gemini)\s+(?=\S)/, '').replace(/^(\d[\d.]*)\s+(\D.*)$/, '$2 $1');
 const productFiles = (t) => [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
@@ -140,11 +164,13 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       const task = tasks.find((t) => t.id === o.taskId);
       const review = o.kind === 'review';
       const active = run.status === 'running' && !o.done && task && BUSY_TASK.has(task.status);
+      const slow = (run.slow || []).find((x) => x.taskId === o.taskId && x.kind === (review ? 'review' : 'work')) || null;
       add({
         id: `run:${m.id || r}:${o.taskId}:${o.kind}:${o.agentId}:${o.attempt || 1}`, family: famOf(o.model, o.tool), model: o.model || null, provider: o.tool || null,
         name: shortName(o.model, o.tool), task: task?.title || null, taskId: o.taskId, runKey: m.id || String(r), agentId: o.agentId, agentName: nodeName(o.agentId),
         state: active ? (review ? 'review' : 'work') : 'past', failed: Boolean(o.failed), since: o.startedAt || o.at || 0, at: o.at || o.startedAt || 0,
         line: active ? (review ? `Reviews ${task?.title || 'a task'}` : task?.title || 'Working') : `${review ? 'Reviewed' : 'Worked on'} ${task?.title || 'a task'}${o.failed ? ' (failed)' : ''}`,
+        doing: active ? agentDoing({ text: o.text, review, slow, waitingContext: task.status === 'waiting_context' }) : null,
         parent: null, lead: false, source: 'run', kind: review ? 'review' : 'work',
       });
     }
@@ -400,7 +426,7 @@ export function peopleFor({ linked = null, selfName = 'You', selfId = null, self
 // half a column, so a branch from the first row drops through the gap in the second and never crosses a box.
 export const WORLD = { width: 1440, mid: 720, COL: 196, PEOPLE: 56, ORQ: 152, RAIL: 238, ROW1: 300, ROW2: 372, LANE: 508, STEP: 120, GAP: 30, MIN: 110, MAX: 1330 };
 // A product box is taller than the others: it carries a picture of the product (thumbSource).
-export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 108 }, gh: { w: 196, h: 52 } };
+export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 66 }, prod: { w: 178, h: 108 }, gh: { w: 196, h: 52 } };
 const PROD_WRAP = BOX.prod.h + 32;
 const SLOT = 196;
 
@@ -464,7 +490,7 @@ export function spread(items, gap = SLOT) {
 }
 // A row that would be wider than the families' span wraps into more rows below it (WRAP apart), in the same order:
 // the tree grows deeper instead of wider, so 10 to 20 agents stay readable. Returns how many rows it used.
-export const WRAP = 84;
+export const WRAP = 88;
 export function placeRows(items, lo = WORLD.MIN, hi = WORLD.MAX) {
   const cap = Math.max(1, Math.floor((hi - lo) / SLOT) + 1);
   const ordered = [...items].sort((a, b) => a.want - b.want || String(a.order).localeCompare(String(b.order)));
