@@ -79,6 +79,35 @@ describe("checking a version that has started", () => {
     expect(Object.fromEntries(r.checks.filter((c) => !c.id.startsWith("app-")).map((c) => [c.id, c.status]))).toEqual({ holds: "passed", part: "passed", same: "passed", lacks: "failed", differs: "failed" });
   });
 
+  // A state message with a list of players: a check names the fields one of them must have.
+  it("finds one object in a list by its fields, all of them on the same item", async () => {
+    const state = { players: [{ slot: 1, name: "Ann", pos: { x: 0, y: 0 } }, { slot: 2, name: "Bo", pos: { x: 5, y: 0 } }], tags: ["[object Object]"], log: "[object Object]", ids: [2] };
+    const port = await listen(http.createServer((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(state))));
+    const has = (id: string, path: string, wanted: unknown) => ({ id, title: id, steps: [{ client: "a", request: "GET /api", expect: { [path]: { contains: wanted } } }] });
+    const r = await checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir: project(spec(
+      has("one-field", "players", { slot: 2 }), has("two-fields", "players", { slot: 2, name: "Bo" }), has("dot-path", "players", { "pos.x": 5 }),
+      has("across-items", "players", { slot: 1, name: "Bo" }), has("wrong-type", "players", { slot: "2" }), has("missing", "players", { score: 0 }),
+      has("part-of-value", "players", { name: "B" }), has("part-of-object", "players", { pos: { x: 5 } }), has("empty", "players", {}),
+      has("not-objects", "ids", { length: 0 }), has("not-as-text", "tags", { slot: 2 }), has("not-in-a-text", "log", { slot: 2 }),
+    )) });
+    const holds = ["one-field", "two-fields", "dot-path"];
+    for (const c of r.checks.filter((c) => !c.id.startsWith("app-"))) expect([c.id, c.status]).toEqual([c.id, holds.includes(c.id) ? "passed" : "failed"]);
+  });
+
+  it("waits for a player in a socket's state by a value saved before", async () => {
+    const server = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("ok"));
+    const sockets = new WebSocketServer({ server });
+    sockets.on("connection", (s) => {
+      s.send(JSON.stringify({ you: "p7" }));
+      s.send(JSON.stringify({ players: [{ id: "p1", slot: 1 }, { id: "p7", slot: 2 }] }));
+    });
+    stop.push(() => sockets.close());
+    const port = await listen(server);
+    const dir = project(spec({ id: "seat", title: "The second seat", steps: [{ client: "a", socket: "/ws" }, { client: "a", wait: { you: { exists: true } }, save: { me: "you" } }, { client: "a", wait: { players: { contains: { id: "${me}", slot: 2 } } } }] }));
+    const r = await checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir });
+    expect(r.checks.at(-1)).toMatchObject({ id: "seat", status: "passed" });
+  });
+
   it("talks to a WebSocket server", async () => {
     const server = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("ok"));
     const sockets = new WebSocketServer({ server });

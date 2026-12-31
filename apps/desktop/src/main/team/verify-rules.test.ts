@@ -32,6 +32,14 @@ describe("acceptance checks written by the team", () => {
     expect(read.ok && read.criteria.map((c) => c.by)).toEqual(["browser", "worker"]);
   });
 
+  it("says how to match an item of a list, that the server's state is shared, and that a mixed check is refused", () => {
+    const rules = VERIFY_RULES.replace(/\s+/g, " ");
+    expect(rules).toContain('{"contains": {"slot": 2}}');
+    expect(rules).toMatch(/same running server/);
+    expect(rules).toMatch(/never expect an empty server/i);
+    expect(rules).toMatch(/whole file is refused/);
+  });
+
   it("sends a file that is not a list of checks back to its writer", () => {
     const task = taskFor(["game/orqestra.verify.json"]);
     const problems = (content: string) => deliveryProblems(task, [{ path: "game/orqestra.verify.json", content }]);
