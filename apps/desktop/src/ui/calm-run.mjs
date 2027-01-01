@@ -85,6 +85,21 @@ export function fixedLine(tasks) {
 const CODE_FILE = /\.(m?[jt]sx?|cjs|html?|css|vue|svelte|py|rb|go|java|kt|cs|rs|swift|php)$/i;
 const plainList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
 const checkedWhat = (run) => (run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed');
+// The finished product as the app looked at it in its preview (main/team/visual-check.ts): approved, with the problems
+// that were fixed first, or what remains after the last round of fixes. Empty when nothing was looked at.
+export function visualLine(run) {
+  const looks = Object.values(run?.visual || {});
+  const approved = looks.filter((v) => v.state === 'approved');
+  const reported = looks.filter((v) => v.state === 'reported');
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const fixed = approved.reduce((n, v) => n + (v.fixed || 0), 0);
+  const left = reported.reduce((n, v) => n + (v.problems?.length || 0), 0);
+  return [
+    approved.length ? (fixed ? `Looked at the finished product in the app's preview: ${plural(fixed, 'problem')} fixed, then approved.` : "Checked visually in the app's preview: approved.") : '',
+    reported.length ? `Checked visually in the app's preview: ${plural(left, 'problem')} remain${left === 1 ? 's' : ''} in ${listOf(reported.map((v) => v.name))} after the last round of fixes.` : '',
+  ].filter(Boolean).join(' ');
+}
+
 function doneLine(total, run) {
   return total > 1 ? `Done. All ${total} parts are ${checkedWhat(run)}.` : `Done. The work is ${checkedWhat(run)}.`;
 }
@@ -173,12 +188,13 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   // Code with no tests the app could run is said to be untested, so nobody reads "Done" as "it works".
   const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
   if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed' && !buildFailed) {
-    if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), buildLine, testLine || untested].filter(Boolean).join(' ') };
+    const looked = visualLine(run);
+    if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), buildLine, testLine || untested, looked].filter(Boolean).join(' ') };
     if (published && runFiles(run).some((f) => CODE_FILE.test(f))) {
       const lead = total > 1 ? `Implementation complete. All ${total} parts are ${checkedWhat(run)}.` : `Implementation complete. The work is ${checkedWhat(run)}.`;
-      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine, 'Not verified yet: the published app has not been checked with these files.'].filter(Boolean).join(' ') };
+      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine, looked, `Not verified yet: the published app has not been checked with these files${looked ? ' (the check above used the preview)' : ''}.`].filter(Boolean).join(' ') };
     }
-    return { tone: 'done', text: [doneLine(total, run), fixedLine(done), buildLine, testLine || untested].filter(Boolean).join(' ') };
+    return { tone: 'done', text: [doneLine(total, run), fixedLine(done), buildLine, testLine || untested, looked].filter(Boolean).join(' ') };
   }
   if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed' && !buildFailed) {
     const shown = unconnected.slice(0, 3);
