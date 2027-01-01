@@ -3,6 +3,7 @@ import { MATH_FORMAT } from "./math-format";
 import { inlineVisualRequest, PROJECT_NEEDED, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, TASK_EFFORT_RULE, type Coordination } from "../manager-context";
+import { workModeRule, type WorkMode } from "../team/work-mode";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -233,6 +234,42 @@ const PLANNING = [
   PLAN_RULES,
   "The user reads the plan and starts it; nothing runs before that. Never put a question and a plan in the same reply.",
 ].join("\n");
+
+// Tool mode (Fas 1, team/work-mode.ts): with agent tools on, the agents who build work with files, a terminal and packages
+// in their own copy of the project, so the rules written for agents that answer in one text are changed in the plan
+// rules: no split of a game or site "so several AIs work at once" (the work mode decides the split, before planning),
+// no three-file limit (it came from one answer's output limit), and established libraries, bundlers and frameworks are
+// allowed with a defined run command (APP_RULES says how). Tools off: the rules stay exactly as they are.
+export const TOOL_TASK_SIZE_RULE = "Agents with tools write files themselves, so a task is not limited to a few files: size a task by one coherent piece of work a developer can build, run and check, not by file count.";
+export const TOOL_WEB_PLAN_RULE = [
+  "A web page or web app is a product the user can preview in the app: give it an index.html (in its own folder when the",
+  "project has several products) with relative links. It cannot load anything from the internet at run time (no CDNs, web",
+  "fonts or APIs): the agents install the libraries it uses. Established libraries, bundlers and frameworks (three.js, Vite,",
+  "React and the like) are welcome when they make the product better; then it is a Node.js app with a run command (the app",
+  "rules say how).",
+].join("\n");
+const TOOL_RUNS_RULE = "The team's agents work with tools in their own copy of the project: they read and write files, run commands, install packages, build, start and test what they make. Plan work that is built and checked by running it; code the user must run with their own data or accounts is still written by a task and run by the user.";
+const TOOL_COMPACT_RUNS_RULE = "Agents work with tools: they write files, run commands, install packages, and build, start and test their work.";
+const TOOL_COMPACT_WEB_RULE = "a web page has an index.html and loads nothing from the internet at run time; libraries, bundlers and frameworks are welcome in a Node app with a run command (package.json scripts and orqestra.json);";
+
+// The plan rules for agents with tools, in the work mode's shape. Each replaced passage is matched exactly, so a rule that
+// changes elsewhere simply stays (the tests name the passages that must go).
+export function toolPlanRules(rules: string, mode?: WorkMode | null): string {
+  let out = rules
+    .replace(`${WEB_PLAN_RULE}\n`, "")
+    .replace(TASK_SIZE_RULE, TOOL_TASK_SIZE_RULE)
+    .replace(WEB_RULES, TOOL_WEB_PLAN_RULE)
+    .replace(/^Prefer plain web pages\. /m, "")
+    .replace(/The team's agents only read and write text files: they cannot run scripts, install packages, compute with code, build\nfigures or zip files\. Never plan a task that needs code to be run \(recomputing results, generating plots, checking hashes\):\nhave the task write the code and the report text, and say in its goal that the user runs the code \(with Work directly\) afterwards\./, TOOL_RUNS_RULE)
+    .replace(/Agents only write text files and nothing is run: code\nthat must run is written by a task, and the user runs it with Work directly\./, TOOL_COMPACT_RUNS_RULE)
+    .replace(/a web page is a plain index\.html without internet or build\nstep; a server or npm packages need a Node app \(package\.json with a dev script\);/, TOOL_COMPACT_WEB_RULE)
+    .replace(/Split larger work into parts that can be done side by side, so several AIs work at once instead of one AI doing\neverything: with two or more AIs connected, put one agent per part in "team" \(for example two Builders on different\nparts of the code\) and give each part its own task and files\.\n/, "")
+    .replace(/- One Developer per part that can be done side by side \(page, logic; or each section of a document\), so several AIs work at\n {2}once\. A small change needs one Developer\./, "- Developers as the work mode below says. A small change needs one Developer.")
+    .replace(/; one Developer per part that can be done side by side;/, "; Developers as the work mode below says;");
+  if (mode === "lead") out = out.replace(/Work in parallel: tasks that do not need each other's results run at the same time, so add dependsOn only when a\ntask truly needs another's result \(for a long text: research or outline parts side by side, then one task writes it\)\.\n/, "");
+  const rule = mode ? workModeRule(mode) : null;
+  return rule ? `${out}\n${rule}` : out;
+}
 
 // Decision A6: when a Planner can work, planning is the Planner's job. The Manager hands over a brief.
 const HANDOFF = [
@@ -470,7 +507,8 @@ const STRICT_PLAN = [
 ].join("\n");
 
 // library: the Workspace Library's file names (manager-library.ts); libraryFiles: what was read from it, asked for once.
-export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string; library?: string; libraryFiles?: string }
+// workMode: agent tools are on and the work mode is decided (team/work-mode.ts): the plan rules follow it (toolPlanRules).
+export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string; library?: string; libraryFiles?: string; workMode?: WorkMode }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
@@ -487,7 +525,7 @@ function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], te
   const plan = mode === "plan" || wantsTeamWork(text, history, true) || isSpecialistWork(text);
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual, true) : "";
-  const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
+  const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : extra.workMode ? toolPlanRules(STRICT_PLAN, extra.workMode) : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
   const system = blocks.map((b) => b.text).join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
@@ -555,7 +593,7 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
     // Words that look like a request to see something never take the planning away in a project (VISUAL_IN_PROJECT).
     const plan = mode === "plan" || wantsTeamWork(text, history, true) || (strict && isSpecialistWork(text));
-    parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
+    parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : extra.workMode ? toolPlanRules(PLANNING, extra.workMode) : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }
   if (team) parts.push(varies(managerSkillsSection(manager)));

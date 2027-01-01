@@ -79,6 +79,8 @@ export interface ChatRequest {
   coordination?: import("../manager-context").Coordination;
   // What the person asked to see (visual-format.ts): the prompt then explains just those block types.
   visual?: import("../visual-format").VisualKind[];
+  // Agent tools on (team/work-mode.ts): the work mode the Manager plans for (providers/history.ts toolPlanRules).
+  workMode?: import("../team/work-mode").WorkMode;
   projectProtocol?: string;
   detail?: string;
   // The Workspace Library's file names, and what was read from it when the reply asked (manager-library.ts).

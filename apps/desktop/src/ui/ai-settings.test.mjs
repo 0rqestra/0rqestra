@@ -37,7 +37,10 @@ describe('AI settings', () => {
     // Without the app's flavour nothing turns tools on by itself.
     expect(orchestrationOf(cleanAISettings({}))).not.toHaveProperty('agentTools');
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app.match(/orchestrationOf\(aiSettings,flavor\.commercial\)/g)).toHaveLength(2);
+    // A start and a retry send the whole set; the Manager's message and the Planner's request send the tools choice, so
+    // they plan in the work mode's shape (main/team/work-mode.ts).
+    expect(app.match(/\.\.\.orchestrationOf\(aiSettings,flavor\.commercial\)/g)).toHaveLength(2);
+    expect(app.match(/orchestrationOf\(aiSettings,flavor\.commercial\)\.agentTools\?\{agentTools:true\}:\{\}/g)).toHaveLength(2);
   });
   it('keeps the instructions for every chat as written, up to the limit, and nothing that is not text', () => {
     expect(cleanAISettings({ instructions: 'Answer in Swedish.\nKeep it short.' }).instructions).toBe('Answer in Swedish.\nKeep it short.');

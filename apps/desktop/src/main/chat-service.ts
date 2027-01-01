@@ -18,7 +18,8 @@ import { isModelOff, parseModelsOff, statusesWithModelsOff, type ModelsOff } fro
 import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { adviseAssessment, atLeast, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, planningEffort, planningEffortFloor, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { planningWorkMode, type WorkMode } from "./team/work-mode";
+import { adviseAssessment, assessTask, atLeast, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, planningEffort, planningEffortFloor, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
@@ -87,6 +88,17 @@ export interface SendPayload {
   agent?: { key: string };
   // Models turned off in this project (model-switches.ts): never picked, also not by Auto.
   modelsOff?: ModelsOff;
+  // "Agents use tools" (team/work-mode.ts): the Manager plans in the work mode's shape.
+  agentTools?: boolean;
+}
+
+// The work mode the Manager plans for (team/work-mode.ts): from the message, the team's agents that can use tools (before
+// the team exists, the agents the plan names are made on different AIs: counted as two; the run decides again with the
+// real team) and the message's own assessment.
+export function workModeFor(team: TeamMember[], text: string, runsTools: (tool: ToolId) => boolean): { workMode?: WorkMode } {
+  const builders = team.filter((m) => m.role !== "Manager" && m.ready && m.tool && runsTools(m.tool));
+  const work = planningWorkMode({ text, tools: true, toolAgents: team.some((m) => m.role !== "Manager") ? builders.length : 2, need: assessTask({ surface: "team", text, discovery: true }).need });
+  return work ? { workMode: work.mode } : {};
 }
 
 export const MAX_INSTRUCTIONS = 1500;
@@ -132,7 +144,7 @@ export function parseSend(value: unknown): SendPayload {
   const modelsOff = parseModelsOff(v.modelsOff);
   // A model turned off in this project is never used, also when the window still sends it: that AI's Auto answers.
   const usable = isModelOff(modelsOff, v.provider as string, model as string | null) ? AUTO : model;
-  return { requestId: v.requestId, projectId: v.projectId, ...(typeof v.chatId === "string" ? { chatId: v.chatId } : {}), ...(limit !== undefined ? { maxActiveChats: limit as number } : {}), provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(remembered.length ? { memory: remembered } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, ...(typeof v.chatId === "string" ? { chatId: v.chatId } : {}), ...(limit !== undefined ? { maxActiveChats: limit as number } : {}), provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(remembered.length ? { memory: remembered } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}), ...(team && v.agentTools === true ? { agentTools: true } : {}) };
 }
 
 // The prompt part for a saved agent answering in the chat: read from the profile store now (an edited agent counts from
@@ -534,6 +546,8 @@ export class ChatService {
       ...(strict && payload.coordination ? { coordination: payload.coordination } : {}),
       // What the person asked to see: the prompt explains just those visual blocks (visual-format.ts).
       ...(visualKinds.length ? { visual: visualKinds } : {}),
+      // Agent tools on: the work mode is chosen before the plan, and the Manager plans in its shape (team/work-mode.ts).
+      ...(payload.agentTools && payload.team ? workModeFor(payload.team, payload.text, (tool) => Boolean(adapterOf(this.adapters, tool).runsTools)) : {}),
       webPermit: this.webPermit(payload, emit),
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
