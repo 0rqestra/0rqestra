@@ -100,14 +100,14 @@ const builderB: TeamAgent = { id: "b2", name: "Builder B", role: "Developer", pr
 const reviewer: TeamAgent = { id: "r1", name: "Reviewer", role: "Code Reviewer", priority: 1, tool: "codex", model: null, effort: null };
 
 class Fake implements ProviderAdapter {
-  calls: { who: string; review: boolean; text: string }[] = [];
+  calls: { who: string; review: boolean; text: string; prompt: string }[] = [];
   constructor(readonly id: ProviderId, private readonly reviewAnswer: (n: number, text: string) => string = () => '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>') {}
   async status(): Promise<ProviderStatus> { throw new Error("not used"); }
   chat(request: ChatRequest) {
     const all = `${request.stable ?? ""}\n${request.text}`;
     const review = all.includes("Review another agent's work");
     const who = /Your name in the team: (.+?)\./.exec(request.text)?.[1] ?? "?";
-    this.calls.push({ who, review, text: request.text });
+    this.calls.push({ who, review, text: request.text, prompt: all });
     const files = /Deliver exactly these files: ([^\n]+)/.exec(request.text)?.[1]?.split(", ").map((x) => x.trim()) ?? [];
     const fixed = request.text.includes("did not approve it");
     const text = review ? this.reviewAnswer(this.calls.filter((c) => c.review).length, request.text)
@@ -120,10 +120,10 @@ class Fake implements ProviderAdapter {
 
 const small = () => parsePlan({ goal: "Padel", tasks: [t("db", ["src/db.js"]), t("server", ["src/server.js"], ["db"]), t("format", ["src/format.js"])] }, roles);
 
-async function run(mode: "auto" | "solo" | "team", reviewAnswer?: (n: number, text: string) => string) {
+async function run(mode: "auto" | "solo" | "team", reviewAnswer?: (n: number, text: string) => string, plan = small()) {
   const claude = new Fake("claude"), codex = new Fake("codex", reviewAnswer);
   const events: TeamEvent[] = [];
-  await new TeamRun({ plan: small(), agents: [builderA, builderB, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, mode, reviewByRisk: true, emit: (e) => void events.push(e) }).start();
+  await new TeamRun({ plan, agents: [builderA, builderB, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, mode, reviewByRisk: true, emit: (e) => void events.push(e) }).start();
   const calls = [...claude.calls, ...codex.calls];
   return { events, calls, finished: events.at(-1) as Extract<TeamEvent, { type: "run-finished" }> };
 }
@@ -161,6 +161,20 @@ describe("solo mode in a run", () => {
     const { finished, events } = await run("solo", () => '<orqestra-review>{"approved": false, "problems": ["src/server.js is wrong."]}</orqestra-review>');
     expect(finished.status).toBe("failed");
     expect(events.some((e) => e.type === "task" && e.status === "done")).toBe(false);
+  });
+
+  // The one review of the whole job judges it against the plan's brief, like every other review (prompts.ts briefText).
+  it("the one review of the whole job sees the plan's vision, quality bar and what was not asked for", async () => {
+    const plan = small();
+    plan.brief = { vision: "A fast, friendly booking tool.", quality: ["Every page uses the same layout"], notAsked: ["Payments"] };
+    const { calls, finished } = await run("solo", undefined, plan);
+    const reviews = calls.filter((c) => c.review);
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]!.prompt).toContain("Product vision: A fast, friendly booking tool.");
+    expect(reviews[0]!.prompt).toContain("- Every page uses the same layout");
+    expect(reviews[0]!.prompt).toMatch(/Not asked for \(do not build these; anything from this list that was built anyway is a problem: have it removed\):\n- Payments/);
+    expect(calls.filter((c) => !c.review).every((c) => c.prompt.includes("Not asked for (do not build these):\n- Payments"))).toBe(true);
+    expect(finished.status).toBe("done");
   });
 
   it("the person's choice of a team keeps each part reviewed by itself", async () => {
