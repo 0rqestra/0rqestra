@@ -284,7 +284,9 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (typeof v.text !== "string" || v.text.length > 20_000_000) throw new Error("Nothing to export.");
     const name = typeof v.name === "string" ? [...v.name].map((c) => (c < " " || '\\/:*?"<>|'.includes(c) ? " " : c)).join("").slice(0, 80) || "Chat.md" : "Chat.md";
     const window = getWindow();
-    const options = { title: "Export chat", defaultPath: path.join(app.getPath("documents"), name), filters: [{ name: "Markdown", extensions: ["md"] }] };
+    // A run report is JSON: offer the filter that matches the file name, so the dialog keeps its extension.
+    const json = /\.json$/i.test(name);
+    const options = { title: json ? "Export run report" : "Export chat", defaultPath: path.join(app.getPath("documents"), name), filters: [json ? { name: "JSON", extensions: ["json"] } : { name: "Markdown", extensions: ["md"] }] };
     const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return null;
     fs.writeFileSync(result.filePath, v.text, "utf8");
