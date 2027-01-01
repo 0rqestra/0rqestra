@@ -1,0 +1,11 @@
+const za = 1.959964, zb = 0.841621;
+const twoProp = (p1, p2) => { const pb = (p1 + p2) / 2; return Math.ceil((za * Math.sqrt(2 * pb * (1 - pb)) + zb * Math.sqrt(p1 * (1 - p1) + p2 * (1 - p2))) ** 2 / (p1 - p2) ** 2); };
+const mcnemar = (pd, d) => Math.ceil((za * Math.sqrt(pd) + zb * Math.sqrt(pd - d * d)) ** 2 / (d * d));
+const pref = (p) => Math.ceil((za * 0.5 + zb * Math.sqrt(p * (1 - p))) ** 2 / (p - 0.5) ** 2);
+console.log("unpaired 60 vs 70:", twoProp(0.6, 0.7), " 80 vs 90:", twoProp(0.8, 0.9), " 50 vs 60:", twoProp(0.5, 0.6), " 30 vs 40:", twoProp(0.3,0.4));
+for (const pd of [0.1, 0.15, 0.2, 0.3]) console.log(`paired McNemar d=0.10 discordant ${pd}:`, mcnemar(pd, 0.1));
+for (const p of [0.55, 0.6, 0.65, 0.7]) console.log(`preference ${p}:`, pref(p));
+// design effect
+for (const icc of [0.1, 0.3, 0.5]) for (const m of [3, 5]) console.log(`DE icc ${icc} m ${m}:`, (1 + (m - 1) * icc).toFixed(2));
+// pass^k from p
+for (const p of [0.9, 0.8, 0.6]) console.log(`p=${p}: pass^3 ${(p**3).toFixed(3)} pass^5 ${(p**5).toFixed(3)}`);

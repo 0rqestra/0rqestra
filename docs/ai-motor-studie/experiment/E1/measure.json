@@ -1,0 +1,473 @@
+{
+ "rows": [
+  {
+   "scenario": "chats",
+   "kase": "simple",
+   "stableChars": 4823,
+   "textChars": 326,
+   "totalChars": 5149,
+   "estTokens": 1287,
+   "plans": false
+  },
+  {
+   "scenario": "newproject",
+   "kase": "simple",
+   "stableChars": 5180,
+   "textChars": 448,
+   "totalChars": 5628,
+   "estTokens": 1407,
+   "plans": false
+  },
+  {
+   "scenario": "newproject-planMode",
+   "kase": "simple",
+   "stableChars": 16328,
+   "textChars": 448,
+   "totalChars": 16776,
+   "estTokens": 4194,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-tools",
+   "kase": "simple",
+   "stableChars": 5180,
+   "textChars": 448,
+   "totalChars": 5628,
+   "estTokens": 1407,
+   "plans": false
+  },
+  {
+   "scenario": "team-strict",
+   "kase": "simple",
+   "stableChars": 3421,
+   "textChars": 514,
+   "totalChars": 3935,
+   "estTokens": 984,
+   "plans": false
+  },
+  {
+   "scenario": "team-strict-tools",
+   "kase": "simple",
+   "stableChars": 3421,
+   "textChars": 514,
+   "totalChars": 3935,
+   "estTokens": 984,
+   "plans": false
+  },
+  {
+   "scenario": "starter-manager",
+   "kase": "simple",
+   "stableChars": 3421,
+   "textChars": 551,
+   "totalChars": 3972,
+   "estTokens": 993,
+   "plans": false
+  },
+  {
+   "scenario": "planner-lead",
+   "kase": "simple",
+   "stableChars": 9911,
+   "textChars": 2396,
+   "totalChars": 12307,
+   "estTokens": 3077,
+   "plans": true
+  },
+  {
+   "scenario": "planner-textteam",
+   "kase": "simple",
+   "stableChars": 9810,
+   "textChars": 2126,
+   "totalChars": 11936,
+   "estTokens": 2984,
+   "plans": true
+  },
+  {
+   "scenario": "chats",
+   "kase": "small",
+   "stableChars": 4823,
+   "textChars": 317,
+   "totalChars": 5140,
+   "estTokens": 1285,
+   "plans": false
+  },
+  {
+   "scenario": "newproject",
+   "kase": "small",
+   "stableChars": 16328,
+   "textChars": 439,
+   "totalChars": 16767,
+   "estTokens": 4192,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-planMode",
+   "kase": "small",
+   "stableChars": 16328,
+   "textChars": 439,
+   "totalChars": 16767,
+   "estTokens": 4192,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-tools",
+   "kase": "small",
+   "stableChars": 15677,
+   "textChars": 439,
+   "totalChars": 16116,
+   "estTokens": 4029,
+   "plans": true
+  },
+  {
+   "scenario": "team-strict",
+   "kase": "small",
+   "stableChars": 9460,
+   "textChars": 767,
+   "totalChars": 10227,
+   "estTokens": 2557,
+   "plans": true
+  },
+  {
+   "scenario": "team-strict-tools",
+   "kase": "small",
+   "stableChars": 9507,
+   "textChars": 767,
+   "totalChars": 10274,
+   "estTokens": 2569,
+   "plans": true
+  },
+  {
+   "scenario": "starter-manager",
+   "kase": "small",
+   "stableChars": 3395,
+   "textChars": 789,
+   "totalChars": 4184,
+   "estTokens": 1046,
+   "plans": false
+  },
+  {
+   "scenario": "planner-lead",
+   "kase": "small",
+   "stableChars": 9911,
+   "textChars": 2378,
+   "totalChars": 12289,
+   "estTokens": 3072,
+   "plans": true
+  },
+  {
+   "scenario": "planner-textteam",
+   "kase": "small",
+   "stableChars": 9810,
+   "textChars": 2108,
+   "totalChars": 11918,
+   "estTokens": 2980,
+   "plans": true
+  },
+  {
+   "scenario": "chats",
+   "kase": "small2",
+   "stableChars": 4823,
+   "textChars": 299,
+   "totalChars": 5122,
+   "estTokens": 1281,
+   "plans": false
+  },
+  {
+   "scenario": "newproject",
+   "kase": "small2",
+   "stableChars": 5180,
+   "textChars": 421,
+   "totalChars": 5601,
+   "estTokens": 1400,
+   "plans": false
+  },
+  {
+   "scenario": "newproject-planMode",
+   "kase": "small2",
+   "stableChars": 16328,
+   "textChars": 421,
+   "totalChars": 16749,
+   "estTokens": 4187,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-tools",
+   "kase": "small2",
+   "stableChars": 5180,
+   "textChars": 421,
+   "totalChars": 5601,
+   "estTokens": 1400,
+   "plans": false
+  },
+  {
+   "scenario": "team-strict",
+   "kase": "small2",
+   "stableChars": 3421,
+   "textChars": 487,
+   "totalChars": 3908,
+   "estTokens": 977,
+   "plans": false
+  },
+  {
+   "scenario": "team-strict-tools",
+   "kase": "small2",
+   "stableChars": 3421,
+   "textChars": 487,
+   "totalChars": 3908,
+   "estTokens": 977,
+   "plans": false
+  },
+  {
+   "scenario": "starter-manager",
+   "kase": "small2",
+   "stableChars": 3421,
+   "textChars": 524,
+   "totalChars": 3945,
+   "estTokens": 986,
+   "plans": false
+  },
+  {
+   "scenario": "planner-lead",
+   "kase": "small2",
+   "stableChars": 9911,
+   "textChars": 2342,
+   "totalChars": 12253,
+   "estTokens": 3063,
+   "plans": true
+  },
+  {
+   "scenario": "planner-textteam",
+   "kase": "small2",
+   "stableChars": 9810,
+   "textChars": 2072,
+   "totalChars": 11882,
+   "estTokens": 2971,
+   "plans": true
+  },
+  {
+   "scenario": "chats",
+   "kase": "race",
+   "stableChars": 4823,
+   "textChars": 440,
+   "totalChars": 5263,
+   "estTokens": 1316,
+   "plans": false
+  },
+  {
+   "scenario": "newproject",
+   "kase": "race",
+   "stableChars": 16328,
+   "textChars": 562,
+   "totalChars": 16890,
+   "estTokens": 4223,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-planMode",
+   "kase": "race",
+   "stableChars": 16328,
+   "textChars": 562,
+   "totalChars": 16890,
+   "estTokens": 4223,
+   "plans": true
+  },
+  {
+   "scenario": "newproject-tools",
+   "kase": "race",
+   "stableChars": 15677,
+   "textChars": 562,
+   "totalChars": 16239,
+   "estTokens": 4060,
+   "plans": true
+  },
+  {
+   "scenario": "team-strict",
+   "kase": "race",
+   "stableChars": 9460,
+   "textChars": 890,
+   "totalChars": 10350,
+   "estTokens": 2588,
+   "plans": true
+  },
+  {
+   "scenario": "team-strict-tools",
+   "kase": "race",
+   "stableChars": 9507,
+   "textChars": 890,
+   "totalChars": 10397,
+   "estTokens": 2599,
+   "plans": true
+  },
+  {
+   "scenario": "starter-manager",
+   "kase": "race",
+   "stableChars": 3395,
+   "textChars": 912,
+   "totalChars": 4307,
+   "estTokens": 1077,
+   "plans": false
+  },
+  {
+   "scenario": "planner-lead",
+   "kase": "race",
+   "stableChars": 9911,
+   "textChars": 2624,
+   "totalChars": 12535,
+   "estTokens": 3134,
+   "plans": true
+  },
+  {
+   "scenario": "planner-textteam",
+   "kase": "race",
+   "stableChars": 9810,
+   "textChars": 2354,
+   "totalChars": 12164,
+   "estTokens": 3041,
+   "plans": true
+  }
+ ],
+ "signals": {
+  "simple": {
+   "buildIntent": {
+    "build": false,
+    "reason": "an answer"
+   },
+   "triage": {
+    "route": "answer",
+    "confidence": 0.9,
+    "reason": "a question, no work asked for",
+    "source": "rules"
+   },
+   "wantsTeamWork": false,
+   "isSpecialistWork": false,
+   "needsWebSearch": false,
+   "assessChat": {
+    "score": 1,
+    "need": "standard",
+    "requiredQuality": 3.3,
+    "reasons": [
+     "code change"
+    ],
+    "certainty": "uncertain"
+   },
+   "assessPlanning": {
+    "score": 2,
+    "need": "strong",
+    "requiredQuality": 4.1
+   },
+   "floor": "high",
+   "workMode": {
+    "mode": "lead",
+    "kind": "code",
+    "coupling": "coupled",
+    "size": "medium"
+   }
+  },
+  "small": {
+   "buildIntent": {
+    "build": false,
+    "reason": "an answer"
+   },
+   "triage": {
+    "route": "quick_fix",
+    "confidence": 0.9,
+    "reason": "one small change",
+    "source": "rules"
+   },
+   "wantsTeamWork": true,
+   "isSpecialistWork": false,
+   "needsWebSearch": false,
+   "assessChat": {
+    "score": 0,
+    "need": "light",
+    "requiredQuality": 2.5,
+    "reasons": [],
+    "certainty": "clear"
+   },
+   "assessPlanning": {
+    "score": 1,
+    "need": "standard",
+    "requiredQuality": 3.3
+   },
+   "floor": null,
+   "workMode": {
+    "mode": "lead",
+    "kind": "code",
+    "coupling": "coupled",
+    "size": "medium"
+   }
+  },
+  "small2": {
+   "buildIntent": {
+    "build": false,
+    "reason": "an answer"
+   },
+   "triage": {
+    "route": "orchestrate",
+    "confidence": 0.9,
+    "reason": "a product to build",
+    "source": "rules"
+   },
+   "wantsTeamWork": false,
+   "isSpecialistWork": false,
+   "needsWebSearch": false,
+   "assessChat": {
+    "score": 0,
+    "need": "light",
+    "requiredQuality": 2.5,
+    "reasons": [],
+    "certainty": "clear"
+   },
+   "assessPlanning": {
+    "score": 1,
+    "need": "standard",
+    "requiredQuality": 3.3
+   },
+   "floor": null,
+   "workMode": {
+    "mode": "lead",
+    "kind": "code",
+    "coupling": "coupled",
+    "size": "medium"
+   }
+  },
+  "race": {
+   "buildIntent": {
+    "build": true,
+    "reason": "a product to make"
+   },
+   "triage": {
+    "route": "orchestrate",
+    "confidence": 0.95,
+    "reason": "a product to build",
+    "source": "rules"
+   },
+   "wantsTeamWork": true,
+   "isSpecialistWork": false,
+   "needsWebSearch": false,
+   "assessChat": {
+    "score": 3,
+    "need": "strong",
+    "requiredQuality": 4.8,
+    "reasons": [
+     "code change",
+     "substantial implementation",
+     "a high quality bar"
+    ],
+    "certainty": "clear"
+   },
+   "assessPlanning": {
+    "score": 4,
+    "need": "strong",
+    "requiredQuality": 4.9
+   },
+   "floor": "xhigh",
+   "workMode": {
+    "mode": "lead",
+    "kind": "game",
+    "coupling": "coupled",
+    "size": "large"
+   }
+  }
+ },
+ "levelPrompt": 378
+}

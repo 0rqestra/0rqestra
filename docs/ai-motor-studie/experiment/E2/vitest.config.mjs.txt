@@ -1,0 +1,10 @@
+export default {
+  root: "/home/user/0rqestra-philip",
+  server: { fs: { allow: ["/home/user/0rqestra-philip", "/tmp/claude-0/s/154889724194/scratchpad/exp/E2"] } },
+  test: {
+    globals: true,
+    include: ["/tmp/claude-0/s/154889724194/scratchpad/exp/E2/**/*.test.ts"],
+    environment: "node",
+    testTimeout: 60_000,
+  },
+};

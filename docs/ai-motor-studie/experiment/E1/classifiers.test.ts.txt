@@ -1,0 +1,31 @@
+import { test } from "vitest";
+import { wantsTeamWork } from "/home/user/0rqestra-philip/apps/desktop/src/main/providers/history";
+import { buildIntent, inlineVisualRequest } from "/home/user/0rqestra-philip/apps/desktop/src/main/visual-format";
+import { triageRules } from "/home/user/0rqestra-philip/apps/desktop/src/main/triage";
+import { assessTask, productBuild } from "/home/user/0rqestra-philip/apps/desktop/src/main/intelligent-routing";
+import { isSpecialistWork } from "/home/user/0rqestra-philip/apps/desktop/src/main/manager-role";
+import { productKind } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/work-mode";
+import { smallTalk } from "/home/user/0rqestra-philip/apps/desktop/src/main/chat-service";
+import { writeFileSync } from "node:fs";
+const msgs = [
+  "Gör knappen Start större.",
+  "Byt färg på knappen till röd.",
+  "Öka hastigheten på bilarna lite.",
+  "Flytta menyn till vänster.",
+  "Förbättra grafiken i spelet.",
+  "Ändra bakgrundsfärgen i menyn till mörkblå.",
+  "Lägg till en paus-knapp.",
+  "Vad är skillnaden mellan let och const i JavaScript?",
+  "Varför laggar spelet?",
+  "Spelet kraschar när jag trycker på start",
+  "Kan du granska koden?",
+  "Jag vill ha en bokningssida för min frisörsalong",
+  "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.",
+  "Make the player jump higher",
+  "tack!",
+  "Hej, kan du hjälpa mig?",
+];
+test("classifiers", () => {
+  const rows = msgs.map((m) => ({ m, buildIntent: buildIntent(m).build, wantsTeamWork: wantsTeamWork(m, [], true), triage: `${triageRules(m).route}/${triageRules(m).confidence}/${triageRules(m).reason}`, specialist: isSpecialistWork(m), productBuild: productBuild(m.toLowerCase()).build, kind: productKind(m), need: assessTask({ surface: "chat", text: m, message: m }).need, score: assessTask({ surface: "chat", text: m, message: m }).score, smallTalk: smallTalk(m), visual: inlineVisualRequest(m) }));
+  writeFileSync("/tmp/claude-0/s/154889724194/scratchpad/exp/E1/classifiers.json", JSON.stringify(rows, null, 1));
+});

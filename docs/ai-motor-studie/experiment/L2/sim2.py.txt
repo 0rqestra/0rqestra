@@ -1,0 +1,30 @@
+import random
+random.seed(2)
+def util(ps,c,l): return [ps[i]-l*c[i] for i in range(len(ps))]
+def ts(ps,c,l,T,reps):
+    u=util(ps,c,l); best=u.index(max(u)); share=0; reg=0
+    for _ in range(reps):
+        a=[1]*3;b=[1]*3;picks=[]
+        for t in range(T):
+            i=max(range(3),key=lambda k: random.betavariate(a[k],b[k])-l*c[k]); picks.append(i)
+            if random.random()<ps[i]: a[i]+=1
+            else: b[i]+=1
+            reg+=u[best]-u[i]
+        share+=sum(x==best for x in picks[-10:])/10
+    return share/reps, reg/reps
+def greedy(ps,c,l,T,reps,warm=3):
+    u=util(ps,c,l); best=u.index(max(u)); hit=0; reg=0
+    for _ in range(reps):
+        s=[0]*3;n=[0]*3
+        for i in range(3):
+            for _ in range(warm): n[i]+=1; s[i]+=random.random()<ps[i]
+        for t in range(T):
+            i=max(range(3),key=lambda k: s[k]/n[k]-l*c[k]); n[i]+=1; s[i]+=random.random()<ps[i]; reg+=u[best]-u[i]
+        hit+= max(range(3),key=lambda k: s[k]/n[k]-l*c[k])==best
+    return hit/reps, reg/reps
+cases={'liten skillnad (nytta .44/.68/.65)':([0.45,0.72,0.75],[0.1,0.4,1.0],0.1),
+       'stor skillnad (nytta .34/.75/.55)':([0.35,0.80,0.65],[0.1,0.5,1.0],0.1)}
+for name,(ps,c,l) in cases.items():
+    for T in [20,50,100]:
+        sh,r=ts(ps,c,l,T,1500); g,gr=greedy(ps,c,l,T,1500)
+        print(f"{name} T={T}: TS bästa-andel sista 10={sh:.2f} regret={r:.2f} | girig(3 prov) slutar rätt={g:.2f} regret={gr:.2f}")

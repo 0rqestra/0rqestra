@@ -1,0 +1,26 @@
+// Pre-registered single comparison (orq vs claude), matched pairs within task, analysed at the task level:
+// per task mean share -> one-sided t-test across tasks (alpha 0.025). Shows FPR and power by tasks x runs.
+let seed = 999; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const gauss = () => { let u = 0; while (!u) u = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd()); };
+const tcrit = { 7: 2.365, 11: 2.201, 15: 2.131, 19: 2.093, 23: 2.069, 29: 2.045, 39: 2.023, 49: 2.010 };
+function trial({ tasks, runs, d, taskArmSd = 0.5, judgeNoise = 0.5, votes = 4, voteCorr = 0.6 }) {
+  const m = [];
+  for (let t = 0; t < tasks; t++) {
+    const te = d + taskArmSd * gauss();
+    let s = 0;
+    for (let r = 0; r < runs; r++) {
+      const diff = te + gauss() - gauss();
+      const c = gauss(); let w = 0;
+      for (let v = 0; v < votes; v++) w += diff + judgeNoise * (Math.sqrt(voteCorr) * c + Math.sqrt(1 - voteCorr) * gauss()) > 0 ? 1 : 0;
+      s += w / votes;
+    }
+    m.push(s / runs - 0.5);
+  }
+  const mean = m.reduce((a, b) => a + b, 0) / tasks;
+  const sd = Math.sqrt(m.reduce((a, b) => a + (b - mean) ** 2, 0) / (tasks - 1));
+  return mean / (sd / Math.sqrt(tasks)) > tcrit[tasks - 1];
+}
+const rate = (cfg, n = 3000) => { let k = 0; for (let i = 0; i < n; i++) k += trial(cfg) ? 1 : 0; return k / n; };
+for (const taskArmSd of [0, 0.5]) for (const [tasks, runs] of [[8, 3], [8, 5], [12, 3], [16, 3], [20, 3], [24, 3], [30, 2], [40, 1], [50, 1]]) {
+  console.log(`taskArmSd ${taskArmSd}  ${tasks} tasks x ${runs} runs (${tasks * runs} paired builds/arm): FPR ${(rate({ tasks, runs, d: 0, taskArmSd }) * 100).toFixed(1)} %, power@60% ${(rate({ tasks, runs, d: 0.36, taskArmSd }) * 100).toFixed(0)} %, power@65% ${(rate({ tasks, runs, d: 0.545, taskArmSd }) * 100).toFixed(0)} %, power@70% ${(rate({ tasks, runs, d: 0.74, taskArmSd }) * 100).toFixed(0)} %`);
+}

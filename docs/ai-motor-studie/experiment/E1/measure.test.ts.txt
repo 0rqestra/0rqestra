@@ -1,0 +1,72 @@
+import { test } from "vitest";
+import { buildPromptParts, buildPrompt, willPlan, wantsTeamWork } from "/home/user/0rqestra-philip/apps/desktop/src/main/providers/history";
+import { plannerPromptParts } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/planner";
+import { LEVEL_PROMPT } from "/home/user/0rqestra-philip/apps/desktop/src/main/orchestrator";
+import { workModeFor } from "/home/user/0rqestra-philip/apps/desktop/src/main/chat-service";
+import { buildIntent } from "/home/user/0rqestra-philip/apps/desktop/src/main/visual-format";
+import { triageRules } from "/home/user/0rqestra-philip/apps/desktop/src/main/triage";
+import { assessTask, planningEffortFloor } from "/home/user/0rqestra-philip/apps/desktop/src/main/intelligent-routing";
+import { isSpecialistWork } from "/home/user/0rqestra-philip/apps/desktop/src/main/manager-role";
+import { needsWebSearch } from "/home/user/0rqestra-philip/apps/desktop/src/main/web-research";
+import { chooseWorkMode } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/work-mode";
+import { writeFileSync } from "node:fs";
+
+const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+const SIMPLE = "Vad är skillnaden mellan let och const i JavaScript?";
+const SMALL = "Ändra bakgrundsfärgen i menyn till mörkblå.";
+const SMALL2 = "Gör knappen Start större.";
+const cases = { simple: SIMPLE, small: SMALL, small2: SMALL2, race: RACE };
+
+const models = ["opus", "sonnet", "haiku"];
+const mgr = { id: "m", name: "Manager", role: "Manager", tool: "claude", ready: true } as any;
+const onlyManager = [mgr];
+const team = [mgr,
+  { id: "d1", name: "Game builder", role: "Developer", tool: "claude", model: "opus", models, levels: true, ready: true },
+  { id: "d2", name: "Logic builder", role: "Developer", tool: "codex", model: "gpt-6.2", models: ["gpt-6.2", "gpt-6.2-astra"], levels: true, ready: true },
+  { id: "r1", name: "Fresh eyes", role: "Reviewer", tool: "codex", ready: true, models: ["gpt-6.2"], levels: true },
+] as any[];
+const starter = [mgr,
+  { id: "p", name: "The architect", role: "Planner", tool: "claude", ready: true, models, levels: true },
+  { id: "b1", name: "Code builder", role: "Builder", tool: "claude", ready: true, models, levels: true },
+  { id: "b2", name: "Interface builder", role: "Builder", tool: "codex", ready: true, models: ["gpt-6.2"], levels: true },
+  { id: "r", name: "Fresh eyes", role: "Code Reviewer", tool: "codex", ready: true, models: ["gpt-6.2"], levels: true },
+] as any[];
+const manager = { skills: [] } as any;
+const est = (s: string) => Math.round(s.length / 4);
+
+test("measure", () => {
+  const out: any = { rows: [], signals: {} };
+  const row = (scenario: string, kase: string, p: { stable: string; text: string }, plans: boolean) => out.rows.push({ scenario, kase, stableChars: p.stable.length, textChars: p.text.length, totalChars: p.stable.length + p.text.length, estTokens: est(p.stable + p.text), plans });
+  for (const [k, t] of Object.entries(cases)) {
+    // Chats (no team)
+    row("chats", k, buildPromptParts([], t, undefined, null, "auto", [], undefined, false, {}), false);
+    // New project, Manager only (not strict): old promptBlocks
+    row("newproject", k, buildPromptParts([], t, onlyManager, null, "auto", [], manager, false, {}), willPlan(t, [], onlyManager, "auto", false));
+    // plan mode second call (PLAN_NEEDED path) for new project
+    row("newproject-planMode", k, buildPromptParts([], t, onlyManager, null, "plan", [], manager, false, {}), true);
+    // New project with agentTools (workMode)
+    const wm = workModeFor(onlyManager, t, () => true);
+    row("newproject-tools", k, buildPromptParts([], t, onlyManager, null, "auto", [], manager, false, { ...wm }), willPlan(t, [], onlyManager, "auto", false));
+    // Project with agent team (strict)
+    row("team-strict", k, buildPromptParts([], t, team, null, "auto", [], manager, true, {}), willPlan(t, [], team, "auto", true));
+    const wm2 = workModeFor(team, t, () => true);
+    row("team-strict-tools", k, buildPromptParts([], t, team, null, "auto", [], manager, true, { ...wm2 }), willPlan(t, [], team, "auto", true));
+    // Starter team with Planner (HANDOFF) + Planner prompt
+    row("starter-manager", k, buildPromptParts([], t, starter, null, "auto", [], manager, true, {}), willPlan(t, [], starter, "auto", true));
+    const pp = plannerPromptParts(t, { name: "The architect", role: "Planner" } as any, starter, [], null, "claude 80%, codex 60%", t, "lead");
+    row("planner-lead", k, pp, true);
+    const pp2 = plannerPromptParts(t, { name: "The architect", role: "Planner" } as any, starter, [], null, null, t, null);
+    row("planner-textteam", k, pp2, true);
+    out.signals[k] = {
+      buildIntent: buildIntent(t), triage: triageRules(t), wantsTeamWork: wantsTeamWork(t, [], true), isSpecialistWork: isSpecialistWork(t),
+      needsWebSearch: needsWebSearch(t), assessChat: (({ score, need, requiredQuality, reasons, certainty }) => ({ score, need, requiredQuality, reasons, certainty }))(assessTask({ surface: "chat", text: t, message: t })),
+      assessPlanning: (({ score, need, requiredQuality }) => ({ score, need, requiredQuality }))(assessTask({ surface: "chat", text: t, message: t, discovery: true, planning: true })),
+      floor: planningEffortFloor(assessTask({ surface: "chat", text: t, message: t, discovery: true, planning: true })),
+      workMode: (({ mode, kind, coupling, size }) => ({ mode, kind, coupling, size }))(chooseWorkMode({ text: t, tools: true, toolAgents: 2, need: assessTask({ surface: "team", text: t, discovery: true }).need })),
+    };
+  }
+  out.levelPrompt = LEVEL_PROMPT.length;
+  writeFileSync("/tmp/claude-0/s/154889724194/scratchpad/exp/E1/measure.json", JSON.stringify(out, null, 1));
+  writeFileSync("/tmp/claude-0/s/154889724194/scratchpad/exp/E1/prompt-newproject-race.txt", buildPrompt([], RACE, onlyManager, null, "auto", [], manager, false, {}));
+  writeFileSync("/tmp/claude-0/s/154889724194/scratchpad/exp/E1/prompt-strict-race.txt", buildPrompt([], RACE, team, null, "auto", [], manager, true, {}));
+});

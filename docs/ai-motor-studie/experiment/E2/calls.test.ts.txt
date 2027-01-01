@@ -1,0 +1,195 @@
+// E2: counts the AI calls a run makes for a typical racing game in each work mode, with fake AIs (no real model).
+// Run from the repo root:  npx vitest run --config /tmp/claude-0/s/154889724194/scratchpad/exp/E2/vitest.config.mjs
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "/home/user/0rqestra-philip/apps/desktop/src/main/providers/types.ts";
+import { parsePlan, type Plan } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/plan.ts";
+import { TeamRun, type TeamAgent, type TeamEvent } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/runner.ts";
+import { BestOfRun } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/best-of.ts";
+import type { CaptureRequest } from "/home/user/0rqestra-philip/apps/desktop/src/main/team/visual-check.ts";
+
+const OUT = "/tmp/claude-0/s/154889724194/scratchpad/exp/E2/results.json";
+const results: Record<string, unknown> = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, "utf8")) : {};
+const save = (name: string, r: unknown) => { results[name] = r; fs.writeFileSync(OUT, JSON.stringify(results, null, 2)); };
+
+type Kind = "worker" | "task-review" | "whole-review" | "visual" | "judge";
+interface Policy { taskRejects: number; wholeRejects: number; visualRejects: number; risky?: boolean; unwired?: boolean }
+const HAPPY: Policy = { taskRejects: 0, wholeRejects: 0, visualRejects: 0 };
+const REALISTIC: Policy = { taskRejects: 1, wholeRejects: 1, visualRejects: 1 };
+
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+const review = (problems: string[]) => `<orqestra-review>${JSON.stringify({ approved: !problems.length, problems })}</orqestra-review>`;
+
+class Log {
+  calls: { kind: Kind; tool: string; key: string; tools: boolean }[] = [];
+  taskReviews = new Map<string, number>();
+  whole = 0;
+  visual = 0;
+  version = 0;
+}
+
+// A fake AI. With runsTools it writes its files into the work folder like Claude Code or Codex would; without, it answers
+// with <orqestra-file> blocks. Reviews reject according to the policy.
+class Fake implements ProviderAdapter {
+  readonly takesImages = true;
+  readonly takesSession = true;
+  constructor(readonly id: ProviderId, readonly runsTools: boolean, private readonly log: Log, private readonly policy: Policy, private readonly gameFolder = "game") {}
+  async status(): Promise<ProviderStatus> { throw new Error("not used"); }
+  chat(request: ChatRequest) {
+    const all = `${request.stable ?? ""}\n${request.text}`;
+    let text: string;
+    const tools = Boolean(request.workFolder);
+    if (all.includes("You are the judge")) {
+      this.log.calls.push({ kind: "judge", tool: this.id, key: "judge", tools });
+      text = '<orqestra-verdict>{"A": {"runs": true, "summary": "ok", "scores": [{"item": "x", "score": 5, "evidence": "ran"}]}, "B": {"runs": true, "summary": "ok", "scores": [{"item": "x", "score": 3, "evidence": "ran"}]}, "winner": "A", "improvements": ["Smoother steering"]}</orqestra-verdict>';
+    } else if (all.includes("visual reviewer")) {
+      this.log.visual += 1;
+      this.log.calls.push({ kind: "visual", tool: this.id, key: "visual", tools });
+      text = review(this.log.visual <= this.policy.visualRejects ? ["In game/track.js the track is flat grey; the brief asks for a realistic look."] : []);
+    } else if (all.includes("Review another agent's work")) {
+      const whole = /The whole (product|job)/.test(request.text);
+      if (whole) {
+        this.log.whole += 1;
+        this.log.calls.push({ kind: "whole-review", tool: this.id, key: "whole", tools });
+        text = review(this.log.whole <= this.policy.wholeRejects ? ["game/car.js: the car does not steer smoothly."] : []);
+      } else {
+        const key = /did this task:\n+.*?Task ([\w-]+)/s.exec(request.text)?.[1] ?? /Task: ([^\n]+)/.exec(request.text)?.[1] ?? request.text.slice(0, 60);
+        const n = (this.log.taskReviews.get(key) ?? 0) + 1;
+        this.log.taskReviews.set(key, n);
+        this.log.calls.push({ kind: "task-review", tool: this.id, key, tools });
+        text = review(n <= this.policy.taskRejects ? ["The acceptance criterion about the look is not met."] : []);
+      }
+    } else {
+      const files = /Deliver exactly these files: ([^\n]+)/.exec(request.text)?.[1]?.split(", ").map((x) => x.trim().replace(/\.$/, "")) ?? [];
+      this.log.calls.push({ kind: "worker", tool: this.id, key: files.join(","), tools });
+      this.log.version += 1;
+      const v = this.log.version;
+      const content = (f: string) => {
+        if (/index\.html$/.test(f)) return `<!doctype html><html><body><canvas id="c"></canvas><script type="module" src="main.js"></script><!-- v${v} --></body></html>\n`;
+        if (/main\.js$/.test(f)) {
+          const mods = ["renderer", "track", "car", "physics", "ai", "hud", "menu", ...(this.policy.unwired ? [] : ["contracts", "game"])].filter((m) => tools ? fs.existsSync(path.join(request.workFolder!, this.gameFolder, `${m}.js`)) : (m === "contracts" || all.includes(`${this.gameFolder}/${m}.js`)));
+          return `${mods.map((m) => `import './${m}.js';`).join("\n")}\nexport const v = ${v};\n`;
+        }
+        return `export const part${v} = ${v};${this.policy.risky && /hud/.test(f) ? "\nlocalStorage.setItem('best', '1');" : ""}\n`;
+      };
+      if (tools) {
+        for (const f of files) { const p = path.join(request.workFolder!, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, content(f)); }
+        // The lead wires every module into main.js (it may change earlier files).
+        const main = path.join(request.workFolder!, this.gameFolder, "main.js");
+        if (fs.existsSync(main) && !files.some((f) => f.endsWith("main.js"))) fs.writeFileSync(main, content(`${this.gameFolder}/main.js`));
+        text = "› Ran `npm start`\n\nBuilt it; it starts.";
+      } else {
+        text = `Done.\n${files.map((f) => `<orqestra-file path="${f}">\n${content(f)}</orqestra-file>`).join("\n")}\n<orqestra-brief>{"summary": "Built.", "verified": [], "unresolved": []}</orqestra-brief>`;
+      }
+    }
+    const queue = new EventQueue<ChatEvent>();
+    setTimeout(() => { queue.push({ type: "completed", text, usage: { inputTokens: 1000, outputTokens: 400 }, limits: [] }); queue.end(); }, 2);
+    return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };
+  }
+}
+
+const roles = ["Developer", "Reviewer"];
+const ag = (id: string, name: string, tool: "claude" | "codex", role = "Developer", priority = 1): TeamAgent => ({ id, name, role, priority, tool, model: null, effort: null, agentKey: id });
+const G = (f: string) => `game/${f}`;
+const products = [{ id: "game", name: "Racing game", folder: "game" }];
+const brief = { vision: "An advanced, realistic 3D racing game.", quality: ["Smooth steering", "Realistic track"], notAsked: [], ambition: ["riktigt snyggt", "avancerat"] };
+
+// The plan the Manager is told to write in lead mode: a few tasks in build order, all Developer.
+const leadPlan = (): Plan => parsePlan({ goal: "An advanced 3D racing game", request: "Bygg ett avancerat 3D-racingspel som ser riktigt snyggt ut", brief, products, tasks: [
+  { id: "t1", title: "Core loop and renderer", role: "Developer", goal: "Core", dependsOn: [], deliverables: [G("index.html"), G("main.js"), G("renderer.js")] },
+  { id: "t2", title: "Track and cars", role: "Developer", goal: "Track", dependsOn: ["t1"], deliverables: [G("track.js"), G("car.js")] },
+  { id: "t3", title: "Physics and AI opponents", role: "Developer", goal: "Physics", dependsOn: ["t2"], deliverables: [G("physics.js"), G("ai.js")] },
+  { id: "t4", title: "HUD and menu", role: "Developer", goal: "HUD", dependsOn: ["t3"], deliverables: [G("hud.js"), G("menu.js")] },
+] } as never, roles);
+
+// lead_specialists shape: skeleton, specialists on the skeleton only, the lead's closing task after all of them.
+const specialistPlan = (): Plan => parsePlan({ goal: "An advanced 3D racing game", request: "Bygg ett avancerat 3D-racingspel som ser riktigt snyggt ut", brief, products, tasks: [
+  { id: "t1", title: "Skeleton", role: "Developer", goal: "Runnable skeleton", dependsOn: [], deliverables: [G("index.html"), G("main.js")] },
+  { id: "t2", title: "Renderer and track", role: "Developer", goal: "Track", dependsOn: ["t1"], deliverables: [G("renderer.js"), G("track.js")] },
+  { id: "t3", title: "Car and physics", role: "Developer", goal: "Cars", dependsOn: ["t1"], deliverables: [G("car.js"), G("physics.js")] },
+  { id: "t4", title: "AI opponents", role: "Developer", goal: "AI", dependsOn: ["t1"], deliverables: [G("ai.js")] },
+  { id: "t5", title: "HUD and menu", role: "Developer", goal: "HUD", dependsOn: ["t1"], deliverables: [G("hud.js"), G("menu.js")] },
+  { id: "t6", title: "Integrate and polish", role: "Developer", goal: "Integrate, run, polish", dependsOn: ["t2", "t3", "t4", "t5"], deliverables: [G("game.js")] },
+] } as never, roles);
+
+// Text team (tools off), as WEB_PLAN_RULE asks: contracts first, one Developer per part, at most 3 files per task.
+const textPlan = (): Plan => parsePlan({ goal: "An advanced 3D racing game", request: "Bygg ett avancerat 3D-racingspel som ser riktigt snyggt ut", brief, products, tasks: [
+  { id: "t1", title: "Contracts and page", role: "Developer", goal: "Contracts", dependsOn: [], deliverables: [G("index.html"), G("contracts.js")] },
+  { id: "t2", title: "Renderer", role: "Developer", goal: "Renderer", dependsOn: ["t1"], deliverables: [G("renderer.js")] },
+  { id: "t3", title: "Track", role: "Developer", goal: "Track", dependsOn: ["t1"], deliverables: [G("track.js")] },
+  { id: "t4", title: "Car physics", role: "Developer", goal: "Physics", dependsOn: ["t1"], deliverables: [G("car.js"), G("physics.js")] },
+  { id: "t5", title: "AI opponents", role: "Developer", goal: "AI", dependsOn: ["t1"], deliverables: [G("ai.js")] },
+  { id: "t6", title: "HUD and menu", role: "Developer", goal: "HUD", dependsOn: ["t1"], deliverables: [G("hud.js"), G("menu.js")] },
+  { id: "t7", title: "Main loop", role: "Developer", goal: "Main loop", dependsOn: ["t2", "t3", "t4", "t5", "t6"], deliverables: [G("main.js")], references: [G("contracts.js"), G("renderer.js"), G("track.js"), G("car.js"), G("physics.js"), G("ai.js"), G("hud.js"), G("menu.js")] },
+] } as never, roles);
+
+let dir: string;
+let ws: string;
+beforeEach(() => { dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "e2-"))); ws = path.join(dir, "ws"); fs.mkdirSync(ws); });
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const capture = (shots: { n: number }) => async (request: CaptureRequest) => {
+  shots.n += 1;
+  return { shots: request.shots.map((s, i) => { const file = path.join(dir, `shot-${shots.n}-${i}.png`); fs.writeFileSync(file, PNG); return { id: `${shots.n}${i}`.padEnd(24, "0"), name: `${s.name}.png`, kind: "image" as const, mediaType: "image/png", size: PNG.length, path: file }; }), consoleErrors: [], failedRequests: [] };
+};
+
+function summary(log: Log, events: TeamEvent[], shots: { n: number }, t0: number) {
+  const by = (k: Kind) => log.calls.filter((c) => c.kind === k).length;
+  const finished = events.filter((e) => e.type === "run-finished").at(-1) as Extract<TeamEvent, { type: "run-finished" }> | undefined;
+  const mode = events.find((e) => e.type === "mode") as Extract<TeamEvent, { type: "mode" }> | undefined;
+  const usage = events.filter((e) => e.type === "usage").length;
+  const visual = events.filter((e) => e.type === "visual").map((e) => (e as Extract<TeamEvent, { type: "visual" }>).state);
+  return { mode: mode ? `${mode.mode}/${mode.work ?? "-"}` : null, status: finished?.status, calls: log.calls.length, usageEvents: usage,
+    worker: by("worker"), taskReview: by("task-review"), wholeReview: by("whole-review"), visual: by("visual"), judge: by("judge"), captures: shots.n,
+    withTools: log.calls.filter((c) => c.tools).length, perKey: Object.entries(log.calls.reduce((m, c) => { const k = `${c.kind}:${c.key}`; m[k] = (m[k] ?? 0) + 1; return m; }, {} as Record<string, number>)).map(([k, n]) => `${k}=${n}`), notes: events.filter((e) => e.type === 'task' && (e as any).note).map((e) => `${(e as any).taskId}:${(e as any).status}:${String((e as any).note).slice(0, 110)}`), visualStates: visual, ms: Date.now() - t0, summary: finished?.summary?.slice(0, 400) };
+}
+
+async function teamRun(name: string, plan: Plan, agents: TeamAgent[], toolsOn: boolean, policy: Policy, mode: "auto" | "team" | "solo" = "auto") {
+  const log = new Log();
+  const shots = { n: 0 };
+  const events: TeamEvent[] = [];
+  const t0 = Date.now();
+  await new TeamRun({ plan, agents, adapters: { claude: new Fake("claude", toolsOn, log, policy), codex: new Fake("codex", toolsOn, log, policy) } as never, workspace: ws, cwd: dir,
+    agentTools: toolsOn, toolCopies: path.join(dir, "copies"), mode, reviewByRisk: true, recovery: true, captureProduct: capture(shots), emit: (e) => void events.push(e) }).start();
+  const s = summary(log, events, shots, t0);
+  save(name, s);
+  return s;
+}
+
+const leadAgents = () => [ag("lead", "Lead", "claude", "Developer", 0), ag("d2", "Dev 2", "codex"), ag("rv", "Reviewer", "codex", "Reviewer")];
+const specAgents = () => [ag("lead", "Lead", "claude", "Developer", 0), ag("s1", "Spec 1", "codex"), ag("s2", "Spec 2", "claude"), ag("s3", "Spec 3", "codex"), ag("rv", "Reviewer", "codex", "Reviewer"), ag("rv2", "Reviewer 2", "claude", "Reviewer")];
+const textAgents = () => [ag("d1", "Dev 1", "claude", "Developer", 0), ag("d2", "Dev 2", "codex"), ag("d3", "Dev 3", "claude"), ag("rv", "Reviewer", "codex", "Reviewer"), ag("rv2", "Reviewer 2", "claude", "Reviewer")];
+
+describe("AI calls for a racing game", () => {
+  for (const [label, policy] of [["happy", HAPPY], ["realistic", REALISTIC], ["risky-happy", { ...HAPPY, risky: true }], ["unwired-happy", { ...HAPPY, unwired: true }]] as const) {
+    it(`lead (tools on, auto) — ${label}`, async () => { const s = await teamRun(`lead:${label}`, leadPlan(), leadAgents(), true, policy); expect(s.status).toBeDefined(); });
+    it(`lead_specialists (tools on, team chosen) — ${label}`, async () => { const s = await teamRun(`lead_specialists:${label}`, specialistPlan(), specAgents(), true, policy, "team"); expect(s.status).toBeDefined(); });
+    it(`text team (tools off) — ${label}`, async () => { const s = await teamRun(`team-text:${label}`, textPlan(), textAgents(), false, policy); expect(s.status).toBeDefined(); });
+  }
+  it("tools on + auto with the specialist-shaped plan still picks lead for a game", async () => {
+    const s = await teamRun("specialistPlan-auto", specialistPlan(), specAgents(), true, HAPPY, "auto");
+    expect(s.mode).toBe("solo/lead");
+  });
+
+  for (const [label, policy] of [["happy", HAPPY], ["realistic", REALISTIC]] as const) {
+    it(`Max quality — ${label}`, async () => {
+      const log = new Log();
+      const shots = { n: 0 };
+      const events: TeamEvent[] = [];
+      const t0 = Date.now();
+      const adapters = { claude: new Fake("claude", true, log, policy), codex: new Fake("codex", true, log, policy) } as never;
+      const agents = leadAgents();
+      const seats = [{ tool: "claude" as const, model: "opus", effort: "high", name: "Claude" }, { tool: "codex" as const, model: "gpt", effort: "high", name: "Codex" }];
+      const run = new BestOfRun({ runId: "mq", plan: leadPlan(), agents, adapters, workspace: ws,
+        choice: { available: true, reason: null, seats, judges: seats, estimate: { single: 0, total: 0, text: "" }, split: { perBuild: null, buildMicros: null } },
+        base: { cwd: dir, reviewByRisk: true, captureProduct: capture(shots) }, spentCalls: 0, budget: null, emit: (e) => void events.push(e), snapshot: { before() {} }, tempRoot: path.join(dir, "mq"), random: () => 0.1,
+        finalRun: ({ plan, relay }) => new TeamRun({ plan, agents, adapters, workspace: ws, cwd: dir, agentTools: true, toolCopies: path.join(dir, "copies-final"), mode: "solo", reviewByRisk: true, captureProduct: capture(shots), emit: (e) => relay(e, (x) => void events.push(x)) }),
+      });
+      await run.start();
+      const s = summary(log, events, shots, t0);
+      save(`maxquality:${label}`, s);
+      expect(s.calls).toBeGreaterThan(0);
+    });
+  }
+});

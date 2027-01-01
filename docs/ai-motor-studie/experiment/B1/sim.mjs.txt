@@ -1,0 +1,54 @@
+// Simulates the product suite's success criterion (lib/stats.mjs, used read-only) under a simple latent-quality model.
+// q(run) = taskEffect + armEffect + runNoise; each vote: P(left wins) = logistic((qL - qR)/judgeNoise).
+// 4 votes per pair (2 judges x 2 orders), combined to a share as judging.mjs does. Pairing "all" as default.
+import { successCriterion, wilson } from "/home/user/0rqestra-philip/benchmarks/orqestra-vs-claude-code/lib/stats.mjs";
+let seed = 12345; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const logistic = (x) => 1 / (1 + Math.exp(-x));
+function round({ tasks, runs, armEffect, runSd = 1, taskArmSd = 0, judgeNoise = 0.5, pairing = "all", votes = 4, voteCorr = 0.6 }) {
+  const arms = Object.keys(armEffect);
+  const verdicts = [];
+  for (let t = 0; t < tasks; t++) {
+    const ta = Object.fromEntries(arms.map((a) => [a, armEffect[a] + taskArmSd * gauss()]));
+    const qs = Object.fromEntries(arms.map((a) => [a, Array.from({ length: runs }, () => ta[a] + runSd * gauss())]));
+    for (let i = 0; i < arms.length; i++) for (let j = i + 1; j < arms.length; j++) {
+      for (let x = 0; x < runs; x++) for (let y = 0; y < runs; y++) {
+        if (pairing === "matched" && x !== y) continue;
+        const d = qs[arms[i]][x] - qs[arms[j]][y];
+        // judges share a view of the pair (correlated votes): a common perception term plus vote noise
+        const common = gauss();
+        let s = 0;
+        for (let v = 0; v < votes; v++) { const z = Math.sqrt(voteCorr) * common + Math.sqrt(1 - voteCorr) * gauss(); s += (d + judgeNoise * z) > 0 ? 1 : 0; }
+        verdicts.push({ a: arms[i], b: arms[j], share: s / votes });
+      }
+    }
+  }
+  return verdicts;
+}
+function rate(cfg, sims = 2000) {
+  let pass = 0;
+  for (let k = 0; k < sims; k++) {
+    const v = round(cfg);
+    const c = successCriterion({ verdicts: v, costs: { "orq-team": 1, "orq-lead": 1, claude: 1, codex: 1 }, orqArms: ["orq-team", "orq-lead"], singleArms: ["claude", "codex"], minComparisons: 6 });
+    if (c.verdict === "pass") pass++;
+  }
+  return pass / sims;
+}
+const nullArms = { "orq-team": 0, "orq-lead": 0, claude: 0, codex: 0 };
+// Effect: orq-team better by delta (in run-SD units). delta 0.36 => P(a random orq run beats a random claude run) ~ 0.60 with runSd 1 (d/sqrt(2) -> Phi(0.36/1.414)=0.60)
+const eff = (d) => ({ "orq-team": d, "orq-lead": 0, claude: 0, codex: 0 });
+const rows = [];
+for (const [name, cfg] of [
+  ["small: 1 task x 3 runs, all-pairing, NULL", { tasks: 1, runs: 3, armEffect: nullArms }],
+  ["small: 1 task x 3 runs, all-pairing, NULL, task-arm interaction sd 0.5", { tasks: 1, runs: 3, armEffect: nullArms, taskArmSd: 0.5 }],
+  ["full: 8 tasks x 5 runs, all-pairing, NULL", { tasks: 8, runs: 5, armEffect: nullArms }],
+  ["full: 8 tasks x 5 runs, all-pairing, NULL, task-arm sd 0.5", { tasks: 8, runs: 5, armEffect: nullArms, taskArmSd: 0.5 }],
+  ["small: true win 60%", { tasks: 1, runs: 3, armEffect: eff(0.36) }],
+  ["small: true win 70%", { tasks: 1, runs: 3, armEffect: eff(0.74) }],
+  ["full: true win 60%", { tasks: 8, runs: 5, armEffect: eff(0.36) }],
+  ["full: true win 60%, task-arm sd 0.5", { tasks: 8, runs: 5, armEffect: eff(0.36), taskArmSd: 0.5 }],
+  ["full: true win 70%", { tasks: 8, runs: 5, armEffect: eff(0.74) }],
+  ["full matched: NULL", { tasks: 8, runs: 5, armEffect: nullArms, pairing: "matched" }],
+  ["full matched: true win 60%", { tasks: 8, runs: 5, armEffect: eff(0.36), pairing: "matched" }],
+]) rows.push([name, rate(cfg, name.startsWith("full") ? 600 : 3000)]);
+for (const [n, r] of rows) console.log(`${(r * 100).toFixed(1).padStart(5)} %  ${n}`);

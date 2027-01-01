@@ -1,0 +1,48 @@
+import random, math
+random.seed(1)
+# 1) Sample size per arm to distinguish p1 vs p2 (two-sided alpha .05, power .8)
+def n_two_prop(p1,p2,za=1.96,zb=0.8416):
+    pb=(p1+p2)/2
+    return math.ceil(((za*math.sqrt(2*pb*(1-pb))+zb*math.sqrt(p1*(1-p1)+p2*(1-p2)))**2)/((p1-p2)**2))
+for a,b in [(0.5,0.7),(0.6,0.7),(0.5,0.8),(0.3,0.6),(0.7,0.8)]:
+    print(f"n per arm {a} vs {b}: {n_two_prop(a,b)}")
+# 2) Orqestra-like point-estimate rule: after 3 verified samples, adjust = clamp((rate-.75)*2,-1.5,.3)
+# How often does a truly good model (p=.7) get hit by a big penalty after exactly 3 samples?
+from itertools import product
+for p in [0.6,0.7,0.8]:
+    probs={k: math.comb(3,k)*p**k*(1-p)**(3-k) for k in range(4)}
+    pen={k: max(-1.5,min(0.3,(k/3-0.75)*2)) for k in range(4)}
+    print(f"p={p}: P(0/3)={probs[0]:.3f} pen={pen[0]:.2f}; P(1/3)={probs[1]:.3f} pen={pen[1]:.2f}; P(<=1/3)={probs[0]+probs[1]:.3f}")
+# 3) Thompson sampling Beta-Bernoulli, 3 arms with cost; reward = success - lambda*cost
+def ts(ps, costs, lam, T, reps=2000, prior=(1,1)):
+    best = max(range(len(ps)), key=lambda i: ps[i]-lam*costs[i])
+    share_last=0; regret=0
+    for r in range(reps):
+        a=[prior[0]]*len(ps); b=[prior[1]]*len(ps); picks=[]
+        for t in range(T):
+            s=[random.betavariate(a[i],b[i])-lam*costs[i] for i in range(len(ps))]
+            i=max(range(len(ps)), key=lambda k:s[k]); picks.append(i)
+            if random.random()<ps[i]: a[i]+=1
+            else: b[i]+=1
+            regret += (ps[best]-lam*costs[best])-(ps[i]-lam*costs[i])
+        share_last += sum(1 for x in picks[-10:] if x==best)/10
+    return best, share_last/reps, regret/reps
+for T in [20,50,100,200]:
+    best,share,reg=ts([0.55,0.70,0.75],[0.2,0.5,1.0],0.1,T)
+    print(f"TS T={T}: best arm {best}, share of best in last 10 picks {share:.2f}, avg cum regret {reg:.2f}")
+# 4) Greedy with 3-sample point estimates (no exploration): prob of locking onto a worse arm
+def greedy(ps,costs,lam,T,reps=2000,warm=3):
+    best = max(range(len(ps)), key=lambda i: ps[i]-lam*costs[i]); hit=0
+    for r in range(reps):
+        s=[0]*len(ps); n=[0]*len(ps)
+        for i in range(len(ps)):
+            for _ in range(warm):
+                n[i]+=1; s[i]+= random.random()<ps[i]
+        for t in range(T):
+            i=max(range(len(ps)), key=lambda k: s[k]/n[k]-lam*costs[k])
+            n[i]+=1; s[i]+= random.random()<ps[i]
+        final=max(range(len(ps)), key=lambda k: s[k]/n[k]-lam*costs[k])
+        hit += final==best
+    return hit/reps
+for T in [20,100]:
+    print(f"greedy warm=3 T={T}: P(ends on best arm) {greedy([0.55,0.70,0.75],[0.2,0.5,1.0],0.1,T):.2f}")

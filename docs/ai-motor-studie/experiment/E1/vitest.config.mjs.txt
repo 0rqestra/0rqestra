@@ -1,0 +1,1 @@
+export default { test: { include: ["**/exp/E1/*.test.ts"], environment: "node" }, server: { fs: { strict: false } } };
