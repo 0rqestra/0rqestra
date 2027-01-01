@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TeamService } from "./team-service.js";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { runBench, type WindowHelpers } from "./bench.js";
 // @ts-expect-error The window's code is plain JavaScript.
@@ -28,6 +29,9 @@ class Scripted implements ProviderAdapter {
   }
 }
 
+// Only Claude is connected (statuses); Codex is there as in the app, never asked.
+const only = (claude: Scripted) => ({ claude, codex: new Scripted("codex", () => "unused") });
+
 const status = (provider: "claude" | "codex"): ProviderStatus => ({ provider, name: provider, installed: true, version: "1", signedIn: true, plan: "max", subscription: true, models: [{ id: "default", label: "Default", efforts: [], isDefault: true }], limits: [], problem: null });
 
 const PROMPT = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik.";
@@ -44,7 +48,7 @@ describe("bench entry manager (fakes)", () => {
   it("starts in Chats, lets the project's Manager plan (asked again in plan mode), and runs that plan", async () => {
     const claude = new Scripted("claude", script((r) => (r.planMode ? plan("\n<orqestra-remember>Racing</orqestra-remember>") : "<orqestra-plan-needed/>")));
     const seen: string[] = [];
-    const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", onEvent: (e) => { seen.push(e.kind); } });
+    const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(claude), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", onEvent: (e) => { seen.push(e.kind); } });
     expect(result.status, result.why).toBe("done");
     expect(result.entry).toBe("manager");
     // The triage made it a project without a model call (the rules saw a build request); the Manager then planned.
@@ -59,30 +63,36 @@ describe("bench entry manager (fakes)", () => {
     expect(result.planners[0]).toMatchObject({ round: 1, tool: "claude" });
   });
 
-  it("passes an arm's settings on: the mode and extra start fields", async () => {
-    const claude = new Scripted("claude", script(() => plan()));
-    const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", settings: { mode: "solo", run: { agentTools: true }, chat: {} } });
-    expect(result.status, result.why).toBe("done");
-    expect(result.modes[0]?.mode).toBe("solo");
+  it("passes an arm's settings on (the mode and extra start fields) and the person's words as the plan's request", async () => {
+    const prepare = vi.spyOn(TeamService.prototype, "prepare");
+    try {
+      const claude = new Scripted("claude", script(() => plan()));
+      const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(claude), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", settings: { mode: "solo", run: { agentTools: true }, chat: {} } });
+      expect(result.status, result.why).toBe("done");
+      expect(result.modes[0]?.mode).toBe("solo");
+      expect(prepare.mock.calls[0]?.[0]).toMatchObject({ request: PROMPT, agentTools: true, mode: "solo" });
+    } finally {
+      prepare.mockRestore();
+    }
   });
 
   it("ends as stuck when the Manager asks the person, and as failed when it only answers", async () => {
     const asks = new Scripted("claude", script(() => 'Which cars?\n<orqestra-question>{"question": "Which cars?", "options": [{"label": "Sports cars"}, {"label": "Trucks"}]}</orqestra-question>'));
-    const stuck = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude: asks }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
+    const stuck = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(asks), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
     expect(stuck.status, stuck.why).toBe("stuck");
     const talks = new Scripted("claude", script(() => "Sounds fun!"));
-    const failed = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude: talks }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
+    const failed = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(talks), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
     expect(failed.status).toBe("failed");
     expect(failed.why).toContain("did not plan");
   });
 
   it("sends a brief to the Planner of a starter team, and refuses it in a project with only the Manager", async () => {
     const briefs = script(() => 'Over to the Planner.\n<orqestra-plan-request>{"brief": "A 3D racing game with a menu."}</orqestra-plan-request>');
-    const none = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude: new Scripted("claude", briefs) }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
+    const none = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(new Scripted("claude", briefs)), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager" });
     expect(none.status).toBe("error");
     expect(none.why).toContain("no Planner");
     const claude = new Scripted("claude", briefs);
-    const planned = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", settings: { startTeam: "starter-team" } });
+    const planned = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(claude), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", settings: { startTeam: "starter-team" } });
     expect(planned.status, planned.why).toBe("done");
     expect(claude.requests.some((r) => isPlanner(r.text) && r.text.includes("A 3D racing game with a menu."))).toBe(true);
     expect(planned.calls.some((c) => c.kind === "planner")).toBe(true);
@@ -90,7 +100,7 @@ describe("bench entry manager (fakes)", () => {
 
   it("stops at a cap during the Manager's reply", async () => {
     const claude = new Scripted("claude", script(() => plan()));
-    const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: { claude }, statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", onEvent: (e) => (e.kind === "manager" && e.turn.purpose === "plan" ? "time" : null) });
+    const result = await runBench({ brief: PROMPT, workspace: dir, cwd, adapters: only(claude), statuses: [status("claude")], ui: ui as WindowHelpers, entry: "manager", onEvent: (e) => (e.kind === "manager" && e.turn.purpose === "plan" ? "time" : null) });
     expect(result.status).toBe("stopped");
     expect(result.why).toBe("time");
   });

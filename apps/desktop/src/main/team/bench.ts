@@ -35,6 +35,10 @@ export interface WindowHelpers extends Partial<ManagerHelpers> {
 
 export interface BenchOptions {
   brief: string;
+  // The person's own words (Plan.request: the window sends them with team.plan and team.start, so the Planner, the
+  // workers and the reviewers measure against the ambition). Default: the brief the run starts with, which in the product
+  // suite is the raw prompt. An app without the field ignores it.
+  request?: string;
   workspace: string;
   // An empty folder the tools run in (the app's chat workspace).
   cwd: string;
@@ -194,6 +198,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   }
   const pool = o.ui.readyProviders(statuses).map((s) => s.provider as ProviderId);
   let brief = o.brief.slice(0, MAX_BRIEF);
+  const request: Record<string, unknown> = { request: (o.request ?? o.brief).slice(0, MAX_BRIEF) };
   let chain: { id: string; replans: number; spentCalls: number; spentMicros: number } | null = null;
   const earlier = new Set<string>();
   for (let round = 1; ; round++) {
@@ -222,7 +227,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
       if (!planner) { result.status = "error"; result.why = manager ? "The Manager asked for a plan, but the project has no Planner (as in the app: \"No Planner…\")." : "No connected tool can run the Planner."; break; }
       log({ t: at(), kind: "planning", round });
       try {
-        planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[], ...(toolModels ? { toolModels } : {}) });
+        planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[], ...(toolModels ? { toolModels } : {}), ...request });
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         log({ t: at(), kind: "error", round, message });
@@ -249,7 +254,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     let card = o.ui.newTeamRun(runId, plan, now(), null, null, chain);
     const finished = new Promise<Extract<TeamEvent, { type: "run-finished" }>>((resolve) => {
       try {
-        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.settings?.mode ?? o.mode ?? "auto", ...(o.settings?.run ?? {}), ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}),
+        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.settings?.mode ?? o.mode ?? "auto", ...request, ...(o.settings?.run ?? {}), ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}),
           ...(o.appRouting ? { routing: o.appRouting, toolModels } : {}) });
         service.launch(prepared, (_id, event) => {
           const t = at();
