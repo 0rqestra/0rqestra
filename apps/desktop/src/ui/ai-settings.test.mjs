@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, orchestrationOf, creditsOffer, dollars, forTeam, modelsOffWith, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, agentToolsOn, cleanAISettings, orchestrationOf, creditsOffer, dollars, forTeam, modelsOffWith, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MAX_INSTRUCTIONS as MAIN_MAX_INSTRUCTIONS } from '../main/chat-service.ts';
 
@@ -25,6 +25,19 @@ describe('AI settings', () => {
     expect(cleanAISettings({ maxAgents: -1 }).maxAgents).toBeNull();
     expect(orchestrationOf(cleanAISettings({ maxAgents: 3 }))).toEqual({ autoRecovery: true, replaceAgents: true, maxAgents: 3 });
     expect(orchestrationOf(cleanAISettings({}))).toEqual({ autoRecovery: true, replaceAgents: true });
+  });
+  it('lets team agents use tools by default in Orqestra Dev only, and sends the choice with a run', () => {
+    expect(agentToolsOn(cleanAISettings({}), false)).toBe(true);
+    expect(agentToolsOn(cleanAISettings({}), true)).toBe(false);
+    expect(agentToolsOn(cleanAISettings({ agentTools: false }), false)).toBe(false);
+    expect(agentToolsOn(cleanAISettings({ agentTools: true }), true)).toBe(true);
+    expect(cleanAISettings({ agentTools: 'yes' })).not.toHaveProperty('agentTools');
+    expect(orchestrationOf(cleanAISettings({}), false)).toEqual({ autoRecovery: true, replaceAgents: true, agentTools: true });
+    expect(orchestrationOf(cleanAISettings({}), true)).toEqual({ autoRecovery: true, replaceAgents: true });
+    // Without the app's flavour nothing turns tools on by itself.
+    expect(orchestrationOf(cleanAISettings({}))).not.toHaveProperty('agentTools');
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app.match(/orchestrationOf\(aiSettings,flavor\.commercial\)/g)).toHaveLength(2);
   });
   it('keeps the instructions for every chat as written, up to the limit, and nothing that is not text', () => {
     expect(cleanAISettings({ instructions: 'Answer in Swedish.\nKeep it short.' }).instructions).toBe('Answer in Swedish.\nKeep it short.');

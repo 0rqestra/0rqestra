@@ -46,6 +46,8 @@ lines.on("line", (line) => {
     case "thread/start":
       record.thread = m.params;
       record.apiKeyReached = "OPENAI_API_KEY" in process.env;
+      // Tool mode: which sign-ins and secrets reached the process, and where it runs.
+      record.envSeen = { GH_TOKEN: "GH_TOKEN" in process.env, STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY" in process.env, DATABASE_URL: "DATABASE_URL" in process.env, credentialHelper: process.env.GIT_CONFIG_VALUE_0 ?? null, cwd: process.cwd() };
       log();
       return reply({ thread: { id: "th-1" }, model: m.params.model ?? "gpt-6.1-sol" });
     case "turn/start":

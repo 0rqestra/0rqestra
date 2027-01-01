@@ -2,7 +2,7 @@ import { aliveSignal, duration, LifeTimer, requestScale } from "./liveness";
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
-import { code, stepPiece, workPrompt } from "./claude-code";
+import { code, stepPiece, teamToolEnv, teamToolRun, workPrompt } from "./claude-code";
 import path from "node:path";
 import { EFFORT_NAME, findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
@@ -159,6 +159,9 @@ export function textOnlyFlags(featuresList: string): string[] {
 
 export class CodexAdapter implements ProviderAdapter {
   readonly id = "codex" as const;
+  // A team agent on Codex can work with tools in its own copy of the project (team/tool-workspace.ts), in Codex's own
+  // workspace-write sandbox without network, as Work directly does.
+  readonly runsTools = true;
   // Step 2: the fixed part as the thread's developer instructions (sent once per thread), and one kept thread per
   // session id (thread/start with ephemeral false, then thread/resume), deleted with thread/delete when the run ends.
   readonly takesStable = true;
@@ -190,8 +193,9 @@ export class CodexAdapter implements ProviderAdapter {
     }
   }
 
-  private server(bin: ToolBinary, cwd?: string, extra: string[] = []): RpcProcess {
-    return new RpcProcess({ bin, prefixArgs: [...(this.options.prefixArgs ?? []), ...extra], args: ["app-server"], cwd, env: this.env() }, this.options.requestTimeoutMs ?? 30_000);
+  // tools: a team agent with tools (team/tool-workspace.ts): its commands get no GitHub sign-in and no secret-like variables.
+  private server(bin: ToolBinary, cwd?: string, extra: string[] = [], tools = false): RpcProcess {
+    return new RpcProcess({ bin, prefixArgs: [...(this.options.prefixArgs ?? []), ...extra], args: ["app-server"], cwd, env: tools ? teamToolEnv(this.env()) : this.env() }, this.options.requestTimeoutMs ?? 30_000);
   }
 
   // Phase 7.1: a team agent's request (raw text, no work folder) needs none of Codex's own tools. The features it would
@@ -312,7 +316,7 @@ export class CodexAdapter implements ProviderAdapter {
 
     let threadId: string | null = null;
     let turnId: string | null = null;
-    server = this.server(bin, request.cwd, request.raw && !request.workFolder && !request.coordinatorOnly ? await this.textOnlyArgs(bin) : []);
+    server = this.server(bin, request.workFolder && teamToolRun(request) ? request.workFolder : request.cwd, request.raw && !request.workFolder && !request.coordinatorOnly ? await this.textOnlyArgs(bin) : [], teamToolRun(request));
     const rpc = server;
     rpc.onExit = () => {
       if (control.stopped) finish({ type: "cancelled", text });
@@ -397,10 +401,11 @@ export class CodexAdapter implements ProviderAdapter {
         return finish({ type: "failed", reason: "not_subscription", message: "Codex is not signed in with a ChatGPT plan, so nothing was sent.", text });
       }
       if (control.stopped) return finish({ type: "cancelled", text });
-      const session = request.raw && !request.workFolder && request.session ? request.session : null;
+      // A team agent with tools may continue its own thread too (the lead builder, from task to task, in one copy).
+      const session = request.raw && request.session ? request.session : null;
       const kept = session?.resume ? this.threads.get(session.id) : undefined;
       const thread = kept
-        ? await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
+        ? await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/resume", { threadId: kept, cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
         : await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
         // Working directly: Codex's own sandbox lets it write inside the project's folder only, with no network;
         // anything outside it would need an approval, and approvals are never granted here.
@@ -417,7 +422,7 @@ export class CodexAdapter implements ProviderAdapter {
         // Working directly with commands: Codex may write in the project folder and its .git (to commit), without
         // network: it never pushes, Orqestra publishes through its GitHub step (github/agent-guard.ts).
         ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
-        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, false) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
+        input: codexInput(teamToolRun(request) ? request.text : request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, false) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;
       if (control.stopped) control.stop();

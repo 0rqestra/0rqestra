@@ -21,11 +21,16 @@ const requestCount = (n) => (Number.isInteger(n) && n > 0 ? Math.min(n, 10000) :
 // Agents working side by side in a run. The Manager is one more, so nine is ten agents in all; null: the app decides.
 export const MAX_AGENTS_AT_ONCE = 9;
 export const agentsAtOnce = (n) => (Number.isInteger(n) && n > 0 ? Math.min(n, MAX_AGENTS_AT_ONCE) : null);
+// Agents use tools (main/team/tool-workspace.ts): team agents on Claude Code or Codex work in their own copy of the
+// project with file tools and a terminal (build, run, test) instead of answering in text. Not set: the app's default, on in
+// Orqestra Dev and off in Orqestra (commercial) until it has been tried there.
+export const agentToolsOn = (settings, commercial = false) => (typeof settings?.agentTools === 'boolean' ? settings.agentTools : !commercial);
 // What a start, a retry and a resume send besides the budget.
-export const orchestrationOf = (settings) => ({
+export const orchestrationOf = (settings, commercial = true) => ({
   autoRecovery: settings?.autoRecovery !== false,
   replaceAgents: settings?.replaceAgents !== false,
   ...(agentsAtOnce(settings?.maxAgents) ? { maxAgents: agentsAtOnce(settings.maxAgents) } : {}),
+  ...(agentToolsOn(settings, commercial) ? { agentTools: true } : {}),
 });
 // What a start, a retry and a resume send the runner.
 export const requestBudgetOf = (settings) => ({
@@ -139,7 +144,7 @@ export function cleanAISettings(raw) {
   const quickFix = v.quickFix === true;
   const instructions = typeof v.instructions === 'string' ? v.instructions.slice(0, MAX_INSTRUCTIONS) : '';
   const budget = requestBudgetOf(v);
-  return { off, offModels, mode, teamSize, noRetention, quickFix, instructions, budgetMode: budget.mode, plannedRequests: budget.planned, hardRequestLimit: budget.hardLimit, autoResume: v.autoResume !== false, autoRecovery: v.autoRecovery !== false, replaceAgents: v.replaceAgents !== false, maxAgents: agentsAtOnce(v.maxAgents) };
+  return { off, offModels, mode, teamSize, noRetention, quickFix, instructions, budgetMode: budget.mode, plannedRequests: budget.planned, hardRequestLimit: budget.hardLimit, autoResume: v.autoResume !== false, autoRecovery: v.autoRecovery !== false, replaceAgents: v.replaceAgents !== false, maxAgents: agentsAtOnce(v.maxAgents), ...(typeof v.agentTools === 'boolean' ? { agentTools: v.agentTools } : {}) };
 }
 
 export function readAISettings(storage) {

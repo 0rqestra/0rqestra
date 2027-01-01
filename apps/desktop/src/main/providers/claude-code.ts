@@ -100,6 +100,22 @@ export const WORK_DENIED_COMMANDS = [
   "Bash(rm -rf /:*)", "Bash(rm -rf ~:*)",
 ];
 
+// A team agent with tools (team/tool-workspace.ts, tool mode): it works in its own copy of the run's folder with the same
+// tools and limits as Work directly with commands (WORK_TOOLS and Bash, WORK_DENIED_COMMANDS, CLAUDE_GITHUB_DENIED,
+// WORK_MAX_TURNS), and its commands get an environment without the person's GitHub sign-in (withoutGithubSignIn) and
+// without anything that looks like a key, token, password or connection string. The subscription tools sign in from
+// their own config (Claude Code: claude.ai; Codex: ChatGPT), never from the environment, so they need none of these.
+const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PRIVATE[_-]?KEY|API[_-]?KEY|ACCESS[_-]?KEY|CREDENTIAL|AUTH|SESSION|COOKIE|DATABASE_URL|DB_URL|CONNECTION_STRING|DSN|WEBHOOK)/i;
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  // GIT_CONFIG_* are withoutGithubSignIn's own settings (no credential helper, no ssh key): kept.
+  for (const [name, value] of Object.entries(env)) if (value !== undefined && (name.startsWith("GIT_CONFIG_") || !SECRET_NAME.test(name))) out[name] = value;
+  return out;
+}
+export const teamToolEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => withoutSecrets(withoutGithubSignIn(env));
+// A team request with tools: the runner's own prompt (raw) in a work folder.
+export const teamToolRun = (request: Pick<ChatRequest, "raw" | "workFolder">): boolean => Boolean(request.raw && request.workFolder);
+
 // The Claude in Chrome extension's tools (Claude Code's --chrome): the only MCP tools allowed, and only when asked.
 export const CHROME_TOOLS = "mcp__claude-in-chrome";
 
@@ -130,7 +146,8 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       "--permission-mode", "acceptEdits",
       "--permission-prompts", "none",
       "--max-turns", String(WORK_MAX_TURNS),
-      "--no-session-persistence",
+      // A team agent with tools may continue its own conversation (the lead builder, from task to task, in one copy).
+      ...(session ? (session.resume ? ["--resume", session.id] : ["--session-id", session.id]) : ["--no-session-persistence"]),
       ...(model && model !== "default" ? ["--model", model] : []),
       ...(claudeEffort(effort) ? ["--effort", claudeEffort(effort)!] : []),
     ];
@@ -261,6 +278,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly id = "claude" as const;
   readonly takesStable = true;
   readonly takesImages = true;
+  // A team agent on Claude Code can work with tools in its own copy of the project (team/tool-workspace.ts).
+  readonly runsTools = true;
   private readonly find: () => ToolBinary | null;
   private auth: { at: number; value: AuthStatus } | null = null;
   private effortFlag = new Map<string, Promise<boolean>>();
@@ -399,7 +418,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const stable = chat ? chat.stable : request.raw && request.stable && !request.workFolder ? request.stable : "";
     const effort = claudeEffort(request.effort) && await this.takesEffort() ? request.effort : null;
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), stable ? this.stableFile(stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null, effort), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), stable ? this.stableFile(stable) : null, request.raw && request.session && UUID.test(request.session.id) ? request.session : null, effort), cwd: request.workFolder ?? request.cwd, env: teamToolRun(request) ? teamToolEnv(this.env()) : request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;
@@ -553,7 +572,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       }
     });
 
-    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : chat ? chat.text : "";
+    const prompt = teamToolRun(request) ? request.text : request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : chat ? chat.text : "";
     child.stdin?.on("error", () => {});
     child.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: claudeContent(prompt, request.attachments ?? []) } })}\n`);
   }

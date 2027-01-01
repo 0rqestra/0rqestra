@@ -327,6 +327,9 @@ export interface ProviderAdapter {
   readonly takesSession?: boolean;
   // Looks at pictures sent in ChatRequest.attachments; the others refuse a request that carries one.
   readonly takesImages?: boolean;
+  // Team runs with tools (team/tool-workspace.ts): the agent works in ChatRequest.workFolder (its own copy of the project)
+  // with file tools and commands, on the runner's own prompt (raw). The others answer in text, as before.
+  readonly runsTools?: boolean;
   endSession?(id: string, cwd: string): Promise<void>;
   readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;

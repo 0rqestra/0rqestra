@@ -34,7 +34,8 @@ if (args.includes("--version")) {
       process.exit(0);
     }
     if (message.type !== "user") return;
-    log({ args, prompt: message.message.content, apiKeyReached: "ANTHROPIC_API_KEY" in process.env, openaiKeyReached: "OPENAI_API_KEY" in process.env });
+    log({ args, prompt: message.message.content, apiKeyReached: "ANTHROPIC_API_KEY" in process.env, openaiKeyReached: "OPENAI_API_KEY" in process.env,
+      envSeen: { GH_TOKEN: "GH_TOKEN" in process.env, STRIPE_SECRET_KEY: "STRIPE_SECRET_KEY" in process.env, DATABASE_URL: "DATABASE_URL" in process.env, credentialHelper: process.env.GIT_CONFIG_VALUE_0 ?? null, cwd: process.cwd() } });
     emit({ type: "system", subtype: "init", model: "claude-test-model", tools: [] });
     const delta = (text) => emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
     if (mode === "stream") {

@@ -7,7 +7,7 @@ import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { EmptyTeams } from './EmptyTeams.jsx';
 import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
-import { BUDGET_MODES, MAX_AGENTS_AT_ONCE, MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
+import { agentToolsOn, BUDGET_MODES, MAX_AGENTS_AT_ONCE, MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
@@ -269,6 +269,13 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, comme
         <input type="checkbox" role="switch" aria-label="Replace stalled agents" checked={aiSettings.replaceAgents !== false} onChange={(e) => onAISettings?.({ ...aiSettings, replaceAgents: e.target.checked })}/></label>
       <label className="settings-row"><span><strong>Agents working at once</strong><small>Up to {MAX_AGENTS_AT_ONCE}, plus the Manager. Empty: the app decides from the connected AIs.</small></span>
         <input type="number" className="settings-input settings-number" min="1" max={MAX_AGENTS_AT_ONCE} aria-label="Agents working at once" placeholder="Auto" value={aiSettings.maxAgents ?? ''} onChange={(e) => onAISettings?.({ ...aiSettings, maxAgents: Math.min(MAX_AGENTS_AT_ONCE, Math.floor(Number(e.target.value)) || 0) || null })}/></label>
+    </section>
+    {/* Tool mode (main/team/tool-workspace.ts): on by default in Orqestra Dev, off in Orqestra until it has been tried there. */}
+    <section className="ai-model-group" aria-label="Agents use tools">
+      <label className="settings-row ai-model-family">
+        <span><strong>Agents use tools</strong><small>Team agents on Claude Code or Codex work in their own copy of the project: they edit files and run commands to build, test and look at their work. Only their own files are applied; they never push or touch your sign-ins.</small></span>
+        <input type="checkbox" role="switch" aria-label="Agents use tools" checked={agentToolsOn(aiSettings, customer)} onChange={(e) => onAISettings?.({ ...aiSettings, agentTools: e.target.checked })}/>
+      </label>
     </section>
     {/* Step 5 of the three-layer plan (main/team/quick-fix.ts): experimental, so only in Orqestra Dev and off by default. */}
     {!customer && <section className="ai-model-group" aria-label="Quick fixes">
