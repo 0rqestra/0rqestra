@@ -7,6 +7,11 @@ import { isCapability, isReport, ROLE_CAPABILITIES, type Capability, type Permis
 
 export const MAX_TASKS = 8;
 export const MAX_FILES_PER_TASK = 8;
+// A task with more files is split into parts (splitLargeTasks), which do not count against MAX_TASKS: the most tasks a
+// plan may hold with them.
+export const MAX_PLAN_PARTS = 64;
+// Acceptance criteria are work to be judged: more than this refuses the plan instead of cutting the list.
+export const MAX_ACCEPTANCE = 100;
 export const REVIEW_ROLES = ["Code Reviewer", "Security Reviewer", "Reviewer", "Tester"];
 const TASK_ID = /^[A-Za-z0-9_-]{1,24}$/;
 const ROLE = /^[A-Za-z][A-Za-z ]{0,39}$/;
@@ -46,6 +51,8 @@ export interface PlanTask {
   // Set by the runner, never by a plan: existing files an approved discovery task before this one names, which
   // this task may also read and change (it delivers only those it changes). See context-request.ts researchedFiles.
   extra?: string[];
+  // Set by the app on the parts of a task with more files than one task writes: the id of that task.
+  part?: string;
   id: string;
   title: string;
   role: string;
@@ -157,11 +164,14 @@ function parseProducts(value: unknown): PlanProduct[] {
   return products;
 }
 
-export const MAX_HANDOFF_ITEMS = 10;
+// Rules, decisions and findings carry requirements: every one is kept, or the plan is refused. The bounds also keep
+// what every prompt of a task carries within reason.
+export const MAX_LIST_ITEMS = 40;
+export const MAX_LIST_CHARS = 24_000;
 // Many source files are fine: what does not fit in the first prompt is given in steps, when the agent asks for it.
 export const MAX_REFERENCES = 60;
-// A plan is never thrown away for an over-eager handoff: too many references or list items are cut to the
-// limit (the first ones stay), items that cannot be used are left out, and over-long text is shortened.
+// A plan is never thrown away for an over-eager handoff's references: they are cut to the limit (the first ones
+// stay), items that cannot be used are left out, and over-long text is shortened.
 
 // A safe relative file path inside the project folder: plain segments, no "..", no absolute paths,
 // no drive letters, no hidden files. Returns the normalised path or null.
@@ -189,18 +199,23 @@ export function repairDeliverables(raw: unknown, taskId: string, toMarkdown = tr
     const safe = safeRelativePath(toMarkdown ? v.replace(BINARY_DOCUMENT, ".md") : v);
     if (safe && !out.includes(safe)) out.push(safe);
   }
-  return out.length ? out.slice(0, MAX_FILES_PER_TASK) : [`notes/${taskId}.md`];
+  // All of them: a task with more than MAX_FILES_PER_TASK is split (splitLargeTasks), never cut.
+  return out.length ? out : [`notes/${taskId}.md`];
 }
 
 const str = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() && v.length <= max ? v.trim() : null);
 
-function list(v: unknown, what: string, max = 600): string[] {
+// Every item is kept (at most `most` of them), or the plan is refused.
+function list(v: unknown, what: string, max = 600, most = MAX_LIST_ITEMS): string[] {
   if (v === undefined || v === null) return [];
   if (!Array.isArray(v)) throw new Error(`${what} must be a list.`);
-  return v.flatMap((item) => {
+  const out = v.flatMap((item) => {
     const text = typeof item === "string" ? item.trim().slice(0, max) : "";
     return text ? [text] : [];
-  }).slice(0, MAX_HANDOFF_ITEMS);
+  });
+  if (out.length > most) throw new Error(`${what} number more than ${most}.`);
+  if (out.join("").length > MAX_LIST_CHARS) throw new Error(`${what} are longer than ${MAX_LIST_CHARS} characters together.`);
+  return out;
 }
 
 function parseHandoff(raw: unknown, id: string): Handoff | undefined {
@@ -230,7 +245,7 @@ function parseHandoff(raw: unknown, id: string): Handoff | undefined {
     rules: list(h.rules, `Task ${id}'s rules`),
     findings: list(h.findings, `Task ${id}'s findings`, 2000),
     references,
-    acceptance: list(h.acceptance, `Task ${id}'s acceptance criteria`),
+    acceptance: list(h.acceptance, `Task ${id}'s acceptance criteria`, 600, MAX_ACCEPTANCE),
     verify: str(h.verify, 600) ?? "",
     ...(skills.length ? { skills } : {}),
     ...(reviewSkills.length ? { reviewSkills } : {}),
@@ -300,12 +315,100 @@ export function taskEffort(value: unknown): TaskEffort | null {
   return (TASK_EFFORTS as readonly string[]).includes(level) ? (level as TaskEffort) : null;
 }
 
+// Whether the text names the file, by its path or by its name.
+const mentions = (text: string, file: string) => {
+  const name = file.split("/").pop()!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.includes(file) || new RegExp(`(^|[^\\w.-])${name}(?![\\w-])`, "i").test(text);
+};
+
+// A task that names more files than one task writes becomes parts that run one after another, each with its own files:
+// the same files in all, so no agent may write anything it could not before, and each part is built and reviewed by
+// itself, so no request grows with the size of the job. What waited for the task waits for the last part. A criterion is
+// judged where the last file it names is written, one that names no file with the last part. A plan too large for
+// MAX_PLAN_PARTS is refused: a file is never dropped.
+function splitLargeTasks(tasks: PlanTask[]): void {
+  const total = tasks.reduce((n, t) => n + Math.max(1, Math.ceil(t.deliverables.length / MAX_FILES_PER_TASK)), 0);
+  if (total > MAX_PLAN_PARTS) {
+    throw new Error(`The plan needs ${total} tasks of at most ${MAX_FILES_PER_TASK} files, and one run holds ${MAX_PLAN_PARTS} (at most ${MAX_PLAN_PARTS * MAX_FILES_PER_TASK} files). Ask for the work in several smaller jobs.`);
+  }
+  const used = new Set(tasks.map((t) => t.id));
+  // Each split task's part ids, by its id.
+  const split = new Map<string, string[]>();
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]!;
+    const files = task.deliverables;
+    if (files.length <= MAX_FILES_PER_TASK) continue;
+    const origin = task.part ?? task.id;
+    const count = Math.ceil(files.length / MAX_FILES_PER_TASK);
+    const ids = [task.id];
+    for (let n = 2; ids.length < count; n++) {
+      const id = `${origin.slice(0, 20)}-p${n}`;
+      if (!used.has(id)) { used.add(id); ids.push(id); }
+    }
+    const partOf = (text: string) => files.reduce((at, f, n) => (mentions(text, f) ? Math.max(at, Math.floor(n / MAX_FILES_PER_TASK)) : at), -1);
+    const judgedIn = (text: string) => (partOf(text) < 0 ? count - 1 : partOf(text));
+    const parts = ids.map((id, n): PlanTask => {
+      const note = `\n\nThe app split this task: this is part ${n + 1} of ${count}. Write, and be judged on, only this part's own files; the other parts write the rest.`;
+      // A panel and shared work are asked for once, not once per part.
+      const { panel, shared, needs, ...rest } = task;
+      const h = task.handoff;
+      return {
+        ...rest, ...(n ? {} : { ...(panel ? { panel } : {}), ...(shared ? { shared } : {}), ...(needs ? { needs } : {}) }),
+        id, part: origin, title: `${task.title.slice(0, 140)} (part ${n + 1} of ${count})`, goal: `${task.goal}${note}`,
+        dependsOn: n ? [ids[n - 1]!] : [...task.dependsOn], deliverables: files.slice(n * MAX_FILES_PER_TASK, (n + 1) * MAX_FILES_PER_TASK),
+        ...(h ? { handoff: { ...h, references: [...h.references], acceptance: h.acceptance.filter((a) => judgedIn(a) === n), verify: h.verify && judgedIn(h.verify) === n ? h.verify : "" } } : {}),
+      };
+    });
+    tasks.splice(i, 1, ...parts);
+    split.set(task.id, ids);
+    i += count - 1;
+  }
+  for (const t of tasks) {
+    t.dependsOn = t.dependsOn.map((d) => { const ids = split.get(d); return ids && !ids.includes(t.id) ? ids.at(-1)! : d; });
+  }
+}
+
+// The parts of a split, by the task they came from: only what looks exactly as splitLargeTasks makes it (ids, the app's
+// "part n of count" note, full parts, a chain, one role). A shared project may start some of them without the others.
+// The plan is untrusted, so anything else that claims to be a part counts as a task of its own; parts this strict hold
+// no more work than one large task would.
+function splitParts(raw: unknown[]): Map<unknown, string> {
+  type Raw = { id?: unknown; part?: unknown; role?: unknown; goal?: unknown; deliverables?: unknown; dependsOn?: unknown };
+  const groups = new Map<string, Raw[]>();
+  for (const t of raw as Raw[]) {
+    if (t && typeof t.part === "string" && TASK_ID.test(t.part) && typeof t.id === "string") groups.set(t.part, [...(groups.get(t.part) ?? []), t]);
+  }
+  const out = new Map<unknown, string>();
+  for (const [origin, parts] of groups) {
+    const ids = new Map<number, string>();
+    const counts = new Set<number>();
+    const genuine = parts.every((t) => {
+      const note = typeof t.goal === "string" ? /\n\nThe app split this task: this is part (\d+) of (\d+)\./.exec(t.goal) : null;
+      const n = Number(note?.[1]), count = Number(note?.[2]), id = t.id as string;
+      if (!(n >= 1 && n <= count && count >= 2 && count <= MAX_PLAN_PARTS) || ids.has(n)) return false;
+      ids.set(n, id);
+      counts.add(count);
+      const files = repairDeliverables(t.deliverables, id).length;
+      return (n > 1 ? id.startsWith(`${origin.slice(0, 20)}-p`) && /-p\d+$/.test(id) : id === origin) &&
+        (n === count ? files <= MAX_FILES_PER_TASK : files === MAX_FILES_PER_TASK) && t.role === parts[0]!.role;
+    }) && counts.size === 1 && parts.every((t) => {
+      const before = ids.get(Number(/this is part (\d+) of/.exec(t.goal as string)![1]) - 1);
+      return !before || (Array.isArray(t.dependsOn) && t.dependsOn.includes(before));
+    });
+    if (genuine) for (const t of parts) out.set(t, origin);
+  }
+  return out;
+}
+
 export function parsePlan(value: unknown, roles: string[]): Plan {
   if (!value || typeof value !== "object") throw new Error("The plan is not readable.");
   const v = value as Record<string, unknown>;
   const goal = str(v.goal, 1000);
   if (!goal) throw new Error("The plan has no goal.");
-  if (!Array.isArray(v.tasks) || v.tasks.length < 1 || v.tasks.length > MAX_TASKS) throw new Error(`A plan needs 1 to ${MAX_TASKS} tasks.`);
+  // The parts of one split task count as that one task.
+  const genuine = splitParts(Array.isArray(v.tasks) ? v.tasks.slice(0, MAX_PLAN_PARTS) : []);
+  const own = Array.isArray(v.tasks) ? new Set(v.tasks.map((t, i) => genuine.get(t) ?? (t as { id?: unknown } | null)?.id ?? i)).size : 0;
+  if (!Array.isArray(v.tasks) || v.tasks.length < 1 || own > MAX_TASKS || v.tasks.length > MAX_PLAN_PARTS) throw new Error(`A plan needs 1 to ${MAX_TASKS} tasks.`);
   const products = parseProducts(v.products);
   const productIds = new Set(products.map((p) => p.id));
   const owners = new Map<string, string>();
@@ -314,7 +417,9 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const id = typeof t.id === "string" && TASK_ID.test(t.id) ? t.id : null;
     const title = str(t.title, 160);
     const role = typeof t.role === "string" && ROLE.test(t.role) ? t.role : null;
-    const taskGoal = str(t.goal, 3000);
+    const part = genuine.get(raw) ?? null;
+    // A part carries the whole goal of the task it came from, and the note that says which part it is.
+    const taskGoal = str(t.goal, part ? 3600 : 3000);
     if (!id || !title || !role || !taskGoal) throw new Error(`Task ${index + 1} is incomplete.`);
     // Strict Manager role (manager-role.ts): the Manager plans and delegates; it never takes a task itself.
     if (role === "Manager") throw new Error(`Task ${id} is given to the Manager, which only plans and delegates. Give it to an agent in the team.`);
@@ -322,9 +427,6 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const dependsOn = Array.isArray(t.dependsOn) ? t.dependsOn : [];
     if (!dependsOn.every((d) => typeof d === "string" && TASK_ID.test(d))) throw new Error(`Task ${id} has an invalid dependency.`);
     const deliverables = repairDeliverables(t.deliverables, id);
-    if (deliverables.length < 1 || deliverables.length > MAX_FILES_PER_TASK) {
-      throw new Error(`Task ${id} must deliver 1 to ${MAX_FILES_PER_TASK} files with plain relative names.`);
-    }
     // A file two tasks both deliver stays with the first; the later task writes its own notes file instead.
     for (const [i, file] of (deliverables as string[]).entries()) {
       const key = file.toLowerCase();
@@ -345,10 +447,11 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     // A review is not itself sent to review: asked for, it needs a second reviewer, so a team with one could not start it.
     const reviews = role === "Reviewer" || role === "Code Reviewer" || role === "Security Reviewer";
     const review = !reviews && Array.isArray(t.review) ? [...new Set(t.review.filter((c): c is Capability => c === "review" || c === "security-review"))] : [];
-    return { ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
+    return { ...(part ? { part } : {}), ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
   });
+  if (new Set(tasks.map((t) => t.id)).size !== tasks.length) throw new Error("Two tasks have the same id.");
+  splitLargeTasks(tasks);
   const ids = new Set(tasks.map((t) => t.id));
-  if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");
   for (const t of tasks) {
     for (const d of t.dependsOn) if (!ids.has(d) || d === t.id) throw new Error(`Task ${t.id} depends on ${d}, which is not another task in the plan.`);
   }

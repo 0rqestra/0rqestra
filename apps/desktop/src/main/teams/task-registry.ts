@@ -17,7 +17,7 @@
 // the computer: never prompts, chat, file contents or local paths.
 
 import { shortText } from "./briefs";
-import { normalizeRepoPath, type Conflict, type Rpc } from "./reservations";
+import { groupPaths, normalizeRepoPath, type Conflict, type Rpc } from "./reservations";
 
 export interface RegistryTask {
   id: string;
@@ -73,8 +73,11 @@ export function folderArea(path: string): string | null {
   return dir.length >= 2 ? area(`folder:${dir.join("/")}`) : null;
 }
 
-// The plan's tasks as register entries. The plan comes from the window, so every field is checked here;
-// anything unusable is left out rather than sent.
+// A plan the register cannot hold whole: refused, since a file left out of it would be left out of overlap protection.
+export class PlanTooLarge extends Error {}
+
+// The plan's tasks as register entries (the parts of a split task are one entry). The plan comes from the window, so
+// every field is checked here; anything unusable is left out rather than sent.
 export function registryTasks(plan: unknown): RegistryTask[] {
   const p = (plan ?? {}) as { tasks?: unknown; products?: unknown };
   const products = new Map<string, string>();
@@ -82,28 +85,38 @@ export function registryTasks(plan: unknown): RegistryTask[] {
     const x = prod as { id?: unknown; name?: unknown };
     if (typeof x.id === "string") products.set(x.id, typeof x.name === "string" && x.name.trim() ? x.name : x.id);
   }
-  const out: RegistryTask[] = [];
-  for (const raw of Array.isArray(p.tasks) ? p.tasks.slice(0, MAX_TASKS) : []) {
-    const t = raw as { id?: unknown; title?: unknown; deliverables?: unknown; product?: unknown; open?: unknown };
-    if (typeof t.id !== "string" || !TASK_ID.test(t.id) || out.some((o) => o.id === t.id)) continue;
-    const paths = [...new Set((Array.isArray(t.deliverables) ? t.deliverables : []).map((d) => (typeof d === "string" ? normalizeRepoPath(d) : null)).filter((d): d is string => d !== null))].slice(0, MAX_PATHS);
+  const entries = new Map<string, { id: string; title: string; paths: Set<string>; products: Set<string> }>();
+  for (const raw of Array.isArray(p.tasks) ? p.tasks : []) {
+    const t = (raw ?? {}) as { id?: unknown; part?: unknown; title?: unknown; deliverables?: unknown; product?: unknown; open?: unknown };
+    if (typeof t.id !== "string" || !TASK_ID.test(t.id)) continue;
+    const part = typeof t.part === "string" && TASK_ID.test(t.part) ? t.part : null;
+    const group = part ?? t.id;
+    if (!part && entries.has(group)) continue;
+    const title = t.open === true ? "Direct request" : shortText(visible(t.title), 160).replace(/ \(part \d+ of \d+\)$/, "") || "Task";
+    // Under its first task's id: holding that one (live-chat.mjs splitForCoordination) holds the parts after it.
+    const entry = entries.get(group) ?? { id: t.id, title, paths: new Set<string>(), products: new Set<string>() };
+    entries.set(group, entry);
+    for (const d of Array.isArray(t.deliverables) ? t.deliverables : []) {
+      const path = typeof d === "string" ? normalizeRepoPath(d) : null;
+      if (path !== null) entry.paths.add(path);
+    }
+    if (typeof t.product === "string") entry.products.add(t.product);
+  }
+  if (entries.size > MAX_TASKS) throw new PlanTooLarge(`This plan has ${entries.size} tasks, and your team's server registers at most ${MAX_TASKS}. Ask the Manager for the work in smaller jobs.`);
+  return [...entries.values()].map((entry) => {
+    const paths = groupPaths([...entry.paths], MAX_PATHS);
+    if (!paths) throw new PlanTooLarge(`“${entry.title}” writes ${entry.paths.size} files, and your team's server registers at most ${MAX_PATHS} files or folders for one task. Ask the Manager to put them in folders or in smaller jobs.`);
     const areas = new Set<string>();
-    if (typeof t.product === "string") {
-      const a = area(`product:${products.get(t.product) ?? t.product}`);
+    for (const product of entry.products) {
+      const a = area(`product:${products.get(product) ?? product}`);
       if (a) areas.add(a);
     }
     for (const path of paths) {
       const a = folderArea(path);
       if (a) areas.add(a);
     }
-    out.push({
-      id: t.id,
-      title: t.open === true ? "Direct request" : shortText(visible(t.title), 160) || "Task",
-      paths,
-      areas: [...areas].slice(0, MAX_AREAS),
-    });
-  }
-  return out;
+    return { id: entry.id, title: entry.title, paths, areas: [...areas].slice(0, MAX_AREAS) };
+  });
 }
 
 // One line of text without control characters.
@@ -177,7 +190,13 @@ export class TaskRegistryClient {
     const link = this.deps.linkFor(info.localProjectId);
     if (!link) return { kind: "solo" };
     if (!RUN_ID.test(info.runId)) throw new Error("Invalid run id.");
-    const tasks = registryTasks(info.plan);
+    let tasks: RegistryTask[];
+    try {
+      tasks = registryTasks(info.plan);
+    } catch (error) {
+      if (!(error instanceof PlanTooLarge)) throw error;
+      return { kind: "not_allowed", message: error.message };
+    }
     if (!tasks.length) return { kind: "not_allowed", message: "This plan has no tasks to coordinate." };
     let r: { blocking?: unknown; warnings?: unknown; server_now?: string };
     try {

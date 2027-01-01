@@ -272,7 +272,7 @@ export function admitFollowUp(ctx: { plan: Plan; origin: PlanTask; originStatus:
   if (chain.some((t) => t.deliverables.some((d) => files.some((f) => f.toLowerCase() === d.toLowerCase())))) return { kind: "refused", why: `The follow-up would change files of task ${origin.id} or the tasks it came from (a circular handoff).`, escalate: true };
   if (owned) return { kind: "refused", why: `${owned.deliverables.find((d) => files.some((f) => f.toLowerCase() === d.toLowerCase()))} belongs to task ${owned.id}.`, escalate: true };
   if (chain.length > MAX_CHAIN) return { kind: "refused", why: `The chain of follow-ups from task ${chain.at(-1)!.id} is already ${chain.length - 1} long (at most ${MAX_CHAIN - 1}).`, escalate: true };
-  if (ctx.created >= MAX_FOLLOW_UPS || plan.tasks.length >= MAX_TASKS + MAX_FOLLOW_UPS) return { kind: "refused", why: `This run already has ${ctx.created} follow-ups (at most ${MAX_FOLLOW_UPS}).`, escalate: true };
+  if (ctx.created >= MAX_FOLLOW_UPS || new Set(plan.tasks.map((t) => t.part ?? t.id)).size >= MAX_TASKS + MAX_FOLLOW_UPS) return { kind: "refused", why: `This run already has ${ctx.created} follow-ups (at most ${MAX_FOLLOW_UPS}).`, escalate: true };
   let n = ctx.created + 1;
   while (plan.tasks.some((t) => t.id === `f${n}`)) n += 1;
   const role = PRIMARY_ROLES[p.to]?.[0] ?? "Developer";

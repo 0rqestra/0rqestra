@@ -33,6 +33,8 @@ ${text.slice(0, 4000)}`] : []), MATH_FORMAT];
 // A skill's full instructions, given to an agent that has the skill, only for a task that needs it.
 export interface LoadedSkill { id: string; name: string; instructions: string }
 export const MAX_SKILL_CHARS = 20_000;
+// Paths listed to the review of the whole job; how many more there are is said.
+const MAX_LISTED_FILES = 400;
 export function skillsText(skills: LoadedSkill[]): string {
   const body = (s: LoadedSkill) => (s.instructions.length > MAX_SKILL_CHARS ? `${s.instructions.slice(0, MAX_SKILL_CHARS)}\n[... cut to fit ...]` : s.instructions);
   return `Skills for this task (follow them):\n${skills.map((s) => `### Skill: ${s.name}\n${body(s)}`).join("\n\n")}`;
@@ -254,7 +256,7 @@ export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef
     ...(focus.includes("security-review") ? [`Your review: ${focus.includes("review") ? "the code and its security" : "security only"} (sign-in, passwords, personal data, input handling, secrets, anything run on a server).`] : []),
     `Verification results so far:\n${list([...checks, ...checksRun.map((c) => `Check ${c.label} run by the app: ${c.ok ? "passed" : "failed"}.`)])}`,
     // The review of the whole job: a fix can only reach a file outside the delivered ones when a problem names its path.
-    ...(projectFiles.length ? [`In every problem, name the affected file by its full project path, as listed here, never by its file name alone. The project's files:\n${list(projectFiles)}`] : []),
+    ...(projectFiles.length ? [`In every problem, name the affected file by its full project path, as listed here, never by its file name alone. The project's files:\n${list(projectFiles.slice(0, MAX_LISTED_FILES))}${projectFiles.length > MAX_LISTED_FILES ? `\n(${projectFiles.length - MAX_LISTED_FILES} more files are not listed here.)` : ""}`] : []),
     ...(recheck ? ["This is a re-check of a fix: you did not approve the previous version. Check that each of your earlier problems below is fixed and that the change breaks nothing else. You see only what changed since the version you reviewed."] : []),
     ...(earlier.length ? [`Earlier review findings on this task (sent to the author; check each is fixed):\n${list(earlier)}`] : []),
     `${recheck ? "What changed since the version you reviewed" : "Submitted changes (the latest version)"}:\n${changesText(changes, recheck)}`,

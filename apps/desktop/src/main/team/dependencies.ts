@@ -61,17 +61,27 @@ export function enforceDependencies(plan: Plan): { added: AddedDependency[]; ski
   return { added, skipped };
 }
 
-// Reads the plan's "contracts": [{ "file": "src/x.ts", "exports": ["name(a: T): R", ...] }]; anything else is dropped.
+const MAX_CONTRACT_FILES = 40;
+const MAX_EXPORTS = 60;
+const MAX_SIGNATURE = 600;
+const MAX_CONTRACT_CHARS = 24_000;
+
+// Reads the plan's "contracts": [{ "file": "src/x.ts", "exports": ["name(a: T): R", ...] }]; what is not a usable file or
+// signature is dropped. A contract too large to keep whole refuses the plan: every task is held to it, so none of it is cut.
 export function parseContracts(value: unknown): Contract[] {
   if (!Array.isArray(value)) return [];
   const out: Contract[] = [];
-  for (const raw of value.slice(0, 12)) {
+  for (const raw of value) {
     const c = (raw ?? {}) as Record<string, unknown>;
     const file = typeof c.file === "string" ? c.file.trim().replace(/^\.\//, "") : "";
     if (!file || file.length > 200 || file.includes("..") || /^[\\/]|^[A-Za-z]:/.test(file)) continue;
-    const exports = Array.isArray(c.exports) ? c.exports.filter((e): e is string => typeof e === "string" && e.trim().length > 0 && e.length <= 300).map((e) => e.trim()).slice(0, 30) : [];
+    const exports = Array.isArray(c.exports) ? c.exports.filter((e): e is string => typeof e === "string" && e.trim().length > 0).map((e) => e.trim()) : [];
+    if (exports.length > MAX_EXPORTS) throw new Error(`The contract for ${file} names more than ${MAX_EXPORTS} exports.`);
+    if (exports.some((e) => e.length > MAX_SIGNATURE)) throw new Error(`A signature in the contract for ${file} is longer than ${MAX_SIGNATURE} characters.`);
     if (exports.length) out.push({ file, exports });
   }
+  if (out.length > MAX_CONTRACT_FILES) throw new Error(`The shared contract covers more than ${MAX_CONTRACT_FILES} files.`);
+  if (contractText(out).length > MAX_CONTRACT_CHARS) throw new Error(`The shared contract is longer than ${MAX_CONTRACT_CHARS} characters.`);
   return out;
 }
 

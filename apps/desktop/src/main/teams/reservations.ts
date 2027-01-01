@@ -103,6 +103,32 @@ export function covered(path: string, reserved: string[]): boolean {
   return reserved.some((r) => p === key(r) || p.startsWith(`${key(r)}/`));
 }
 
+// The most paths one reservation holds (supabase/migrations: private.check_reservation_paths).
+export const MAX_RESERVED_PATHS = 200;
+
+// At most `most` paths that cover every one given: files are grouped into the deepest folder they share, so overlap
+// protection only ever grows. Null when they cannot be (the project root is never reserved as a whole).
+export function groupPaths(paths: string[], most: number): string[] | null {
+  let out = paths;
+  while (out.length > most) {
+    const folders = new Map<string, string[]>();
+    for (const p of out) {
+      const parts = p.replace(/\/+$/, "").split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const folder = `${parts.slice(0, i).join("/")}/`;
+        folders.set(folder, [...(folders.get(folder) ?? []), p]);
+      }
+    }
+    const best = [...folders].filter(([, held]) => held.length > 1)
+      .sort(([a, x], [b, y]) => b.split("/").length - a.split("/").length || y.length - x.length)[0];
+    if (!best) return null;
+    const [folder, held] = best;
+    const at = out.indexOf(held[0]!);
+    out = [...out.slice(0, at), folder, ...out.slice(at).filter((p) => !covered(p, [folder]))];
+  }
+  return out;
+}
+
 export function conflictMessage(conflicts: Conflict[]): string {
   return conflicts
     .map((c) => `${c.name} is working on “${c.task || "a team run"}”${c.branch ? ` (branch ${c.branch})` : ""}, which reserves ${[...new Set(c.overlaps.map((o) => o.theirs))].join(", ")} — overlapping ${[...new Set(c.overlaps.map((o) => o.yours))].join(", ")}.`)
@@ -320,7 +346,11 @@ export class ReservationCoordinator {
     if (!link) return { kind: "solo" };
     const existing = this.leases.get(info.runId);
     if (existing && existing.state !== "released") return { kind: "granted", guard: existing };
-    const scope = [...new Set(info.plan.tasks.flatMap((t) => t.deliverables).map(normalizeRepoPath).filter((p): p is string => p !== null))];
+    const named = [...new Set(info.plan.tasks.flatMap((t) => t.deliverables).map(normalizeRepoPath).filter((p): p is string => p !== null))];
+    const scope = groupPaths(named, MAX_RESERVED_PATHS);
+    if (!scope) {
+      return { kind: "no_scope", message: `Not started: this plan writes ${named.length} files, and your team's server reserves at most ${MAX_RESERVED_PATHS} files or folders for one run. Ask the Manager for the work in smaller jobs.` };
+    }
     if (!scope.length) {
       return { kind: "no_scope", message: "This plan names no files or folders to work in, so it cannot be coordinated with your team. Ask the Manager to list the files the work will change, then start again." };
     }

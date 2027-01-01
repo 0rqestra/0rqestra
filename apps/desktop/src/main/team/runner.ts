@@ -2402,7 +2402,9 @@ The user answered: ${q.answer}`);
       const followUp = this.followUpRedo.has(task.id);
       this.followUpRedo.delete(task.id);
       const rejectedBefore = (this.rejectedBy.get(task.id)?.length ?? 0) > 0 || (this.reviewNotes.get(task.id)?.length ?? 0) > 0;
-      const risk = task.quick ? QUICK_FIX_REVIEW : task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
+      const byRisk = task.quick ? QUICK_FIX_REVIEW : task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
+      // Every file of a task split into parts is reviewed, whatever its kind.
+      const risk = task.part && byRisk?.level === 0 ? { level: 1 as const, why: "a part of a large task: every file is reviewed" } : byRisk;
       if (risk?.level === 0) {
         // An approval of an earlier version is not this one's.
         this.approvedBy.delete(task.id);
@@ -3781,7 +3783,7 @@ The user answered: ${q.answer}`);
     const paths = [...new Set(waiting.flatMap((t) => [...(this.outputs.get(t.id)?.files ?? []), ...(t.extra ?? []).filter((f) => this.writerOf.get(f.toLowerCase()) === t.id)]))];
     const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
     const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
-      handoff: { deliverable: plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []).slice(0, 24), verify: "" } };
+      handoff: { deliverable: plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []), verify: "" } };
     const reviewer = this.reviewersFor(last, builder, 1).reviewers[0];
     if (!reviewer) {
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, "No reviewer in the team, so the whole job was not checked."); }
@@ -3803,7 +3805,7 @@ The user answered: ${q.answer}`);
     ];
     const resolved = { handoff: whole.handoff!, attachments: [], earlier: waiting.map((t) => `Task ${t.id} (${t.title}): ${this.outputs.get(t.id)?.summary ?? ""}`), problems: [], provided: [], dependents: [], shared: this.sharedDocs() };
     this.o.emit({ type: "task", taskId: last.id, status: "reviewing", agentId: reviewer.id, attempt: this.finalRounds + 1, note: recheck ? "One review of the whole job: re-checking the fixes" : "One review of the whole job" } as TeamEvent);
-    const parts = reviewPromptParts(plan, whole, reviewer, builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck, listFiles(workspace, 200));
+    const parts = reviewPromptParts(plan, whole, reviewer, builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck, listFiles(workspace, 2000));
     let text: string;
     try {
       text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
@@ -4783,12 +4785,16 @@ The user answered: ${q.answer}`);
     }
     if (this.stopped) return this.finish("stopped", "Stopped. Files already written stay in the project folder.");
     const all = plan.tasks.map((t) => this.status.get(t.id));
-    const ok = all.every((s) => s === "done" || s === "unverified");
+    // A job split into parts is done only when every part passed its review: an unreviewed part's files are not saved.
+    const split = plan.tasks.some((t) => t.part);
+    const ok = all.every((s) => s === "done" || (!split && s === "unverified"));
     const done = all.filter((s) => s === "done").length;
     const unverified = all.filter((s) => s === "unverified").length;
     const parts = [`${done + unverified} of ${plan.tasks.length} tasks finished`];
     if (unverified) parts.push(`${unverified} not reviewed`);
     if (this.unconnected.length) parts.push(`Not connected to the product yet: ${this.unconnected.slice(0, 5).map((u) => u.path).join(", ")}${this.unconnected.length > 5 ? ` and ${this.unconnected.length - 5} more` : ""}`);
+    const short = this.requestShortfall();
+    if (short && !ok) parts.push(short);
     const pause = this.pauseOf();
     this.pauseState = pause;
     if (pause) this.persist();
@@ -4810,6 +4816,15 @@ The user answered: ${q.answer}`);
     const ran = Boolean(this.build) || this.tests?.state === "passed" || this.tests?.state === "failed";
     if (codeWritten && !ran) parts.push("Nothing was built or run by the app, so the code is not verified to work");
     return this.finish(pause && !ownFailures.length ? "paused" : ok && this.tests?.state !== "failed" && this.build?.ok !== false ? "done" : "failed", `${parts.join(". ")}.`, pause);
+  }
+
+  // A split job that the request limit cannot cover even without a single fix: said before and after, never raised.
+  private requestShortfall(): string | null {
+    const parts = this.o.plan.tasks.filter((t) => t.part);
+    const needed = 2 * this.o.plan.tasks.length;
+    if (!parts.length || needed <= this.requests.most) return null;
+    const files = new Set(this.o.plan.tasks.flatMap((t) => t.deliverables)).size;
+    return `${files} files in ${this.o.plan.tasks.length} parts need at least ${needed} agent requests, and the limit is ${this.requests.most}: the run stops at the limit and is not done until every part is built and reviewed`;
   }
 
   // The parts that failed or are blocked for a reason of their own: not a resource limit, and not only waiting for

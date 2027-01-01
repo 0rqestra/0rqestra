@@ -259,6 +259,15 @@ export class TeamService {
       if (!t.handoff) continue;
       for (const file of knownReferences(plan, t, existing)) t.handoff.references.push({ file, why: "Named in the task.", full: false });
     }
+    // A split job is Done only when every part is reviewed (runner.ts finish). Said before anything is spent; the
+    // window does not plan again by itself after this refusal.
+    // A task with no agent of its own can go to any agent of its role, so it is refused only when none of those has one.
+    const workers = (t: (typeof plan.tasks)[number]) => {
+      const own = agents.filter((a) => (t.agentId ? a.id === t.agentId : a.role === t.role));
+      return own.length ? own : agents;
+    };
+    const unreviewable = !forPreview && plan.tasks.some((t) => t.part && workers(t).every((w) => !reviewerFor(w, agents, "review", (a) => a.ready !== false)));
+    if (unreviewable) throw new NeedsPerson("This job is split into parts, and it cannot be finished without an independent reviewer, which your team does not have. Add a Code Reviewer in the agent tree (or connect the reviewer you have), then press Start on the plan.");
     const runId = v.runId;
     const projectId = v.projectId;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
