@@ -1343,3 +1343,53 @@ describe("relayUntilPlanNeeded and signs of life", () => {
     expect(sent.map((e) => e.type)).toEqual(["started", "delta", "completed"]);
   });
 });
+
+// A product to build in Chats (no team): no model answers it here, and nothing draws it as a visual. The window gets
+// PROJECT_NEEDED and makes the chat a project (1 January 2027: the racing game was drawn as a 3D graph).
+describe("Chats: a product to build goes to a project", () => {
+  const RACING = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+
+  it("answers the racing prompt with PROJECT_NEEDED and calls no model", async () => {
+    const { PROJECT_NEEDED } = await import("./visual-format.js");
+    const { claude, codex, service, emitted, emit } = setup();
+    service.start({ ...valid, projectId: "general", text: RACING }, emit);
+    await tick();
+    expect(claude.requests).toEqual([]);
+    expect(codex.requests).toEqual([]);
+    expect(emitted).toEqual([["req-00001", expect.objectContaining({ type: "completed", text: PROJECT_NEEDED })]]);
+  });
+
+  it("a follow-up that changes what the chat is building goes there too", async () => {
+    const { claude, service, emitted, emit } = setup();
+    service.start({ ...valid, projectId: "general", history: [{ role: "user", text: "Skapa en bokningssida för min frisörsalong" }, { role: "assistant", text: "Vill du ha inloggning?" }], text: "Lägg till ett bokningsformulär" }, emit);
+    await tick();
+    expect(claude.requests).toEqual([]);
+    expect(emitted[0]?.[1]).toMatchObject({ type: "completed" });
+  });
+
+  it("a question about a product, a visual, or the same prompt in a project, still reaches a model", () => {
+    const { claude, service, emit } = setup();
+    service.start({ ...valid, projectId: "general", text: "Hur bygger man ett racingspel?" }, emit);
+    service.start({ ...valid, projectId: "general", chatId: "c2", requestId: "req-00002", text: "Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)" }, emit);
+    // In a project the Manager plans it (the project's own path).
+    service.start({ ...valid, requestId: "req-00003", projectId: "p3", text: RACING }, emit);
+    expect(claude.requests.map((r) => r.text)).toEqual(["Hur bygger man ett racingspel?", "Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)", RACING]);
+  });
+
+  it("the Manager's own PROJECT_NEEDED reaches the window alone, never as streamed text", async () => {
+    const { PROJECT_NEEDED } = await import("./visual-format.js");
+    const sent: ChatEvent[] = [];
+    const queue = new EventQueue<ChatEvent>();
+    for (const e of [{ type: "started", model: "m" }, { type: "delta", text: PROJECT_NEEDED }, { type: "completed", text: `${PROJECT_NEEDED}\n`, usage: null, limits: [] }] as ChatEvent[]) queue.push(e);
+    queue.end();
+    await relayUntilPlanNeeded({ events: queue, stop: () => {} }, (e) => void sent.push(e));
+    expect(sent.filter((e) => e.type === "delta")).toEqual([]);
+    expect(sent.at(-1)).toMatchObject({ type: "completed", text: PROJECT_NEEDED });
+  });
+
+  it("the Manager in Chats is told to hand a product to a project", async () => {
+    const { buildPrompt } = await import("./providers/history.js");
+    const { PROJECT_NEEDED } = await import("./visual-format.js");
+    expect(buildPrompt([], "Gör en liten grej åt mig")).toContain(PROJECT_NEEDED);
+  });
+});

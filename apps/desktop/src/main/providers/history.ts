@@ -1,6 +1,6 @@
 import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from "./types";
 import { MATH_FORMAT } from "./math-format";
-import { inlineVisualRequest, visualFormat, type VisualKind } from "../visual-format";
+import { inlineVisualRequest, PROJECT_NEEDED, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
 import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, TASK_EFFORT_RULE, type Coordination } from "../manager-context";
 
@@ -348,7 +348,15 @@ const STRICT_LIGHT = [
   "this reply with the visual blocks the app gives you; it is never a web project or a task for the team.",
 ].join("\n");
 const STRICT_PLANNING = "A review, analysis, explanation of code, debugging or research the user asks for is a task like any other (not an automatic review): give it to the specialist for it (Reviewer for a code review, Security Reviewer for a security review, Researcher for research, Developer or Debugger for code), have it write its answer to notes/<task id>.md, and list the files it must read in references.";
-const GENERAL_RULE = "This is a conversation in Chats: answer directly, code, analysis and visual answers included. When the person wants a whole app, site or larger program built, the app makes this conversation a project and the team builds it.";
+// PROJECT_NEEDED: the window turns the chat into a project and sends the message there (ui/App.jsx). The rules in code
+// catch most requests first (visual-format.ts buildIntent); this is the Manager's own reading of what the person wants.
+const GENERAL_RULE = [
+  "This is a conversation in Chats: answer directly, code, analysis and visual answers included.",
+  "When the person wants a product made: an app, a game, a website or page, a tool, a bot or another program to use, of",
+  "any size and in any words (\"bygg ett racingspel\", \"I need a booking page\"), do not build, sketch or draw it here and",
+  "never answer it with a visual block. Answer with exactly " + PROJECT_NEEDED + " and nothing else: the app then makes",
+  "this conversation a project and the team plans and builds it. A question about how something works stays an answer.",
+].join(" ");
 
 // The Manager's own skills (Capabilities), apart from its agents' skills: names and short descriptions,
 // so it can say what it has. Full instructions only for a skill the user invoked by name (/id).

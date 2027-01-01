@@ -51,7 +51,7 @@ describe('editing a sent message in place', () => {
     expect(app).toContain("rewriting===m.id?<MessageRewrite text={m.text} onCancel={()=>{setRewriting(null);focusComposer();}} onSend={t=>rewriteUserMessage(m,t)}/>");
     // A chat that becomes a project when it asks for a build still does, and a text that can no longer be asked again in
     // place is not lost: both go to the message box.
-    expect(app).toContain('if(!from||(general&&needsProject(text,wantsTeam))){setInput(text);');
+    expect(app).toContain('if(!from||(general&&needsProject(text,wantsTeam,from?.history||project.messages))){setInput(text);');
     expect(app).toContain('const name=nameAfterRewrite(project,m.id,text);if(name)patchProject({name});sendLive(');
     const chat = read('./LiveChat.jsx');
     expect(chat).toContain('export function MessageRewrite({ text, onSend, onCancel })');

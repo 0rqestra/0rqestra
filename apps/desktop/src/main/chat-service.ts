@@ -23,7 +23,7 @@ import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
 import { DECLINED, DECLINED_SEARCH_RULE, needsWebSearch, NO_SEARCH_RULE, searchQuery, webContext, type WebPermit, type WebSearch } from "./web-research";
-import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLabel, visualProblem, withoutVisualPlan, buildIntent, PROJECT_NEEDED } from "./visual-format";
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
@@ -413,6 +413,13 @@ export class ChatService {
       payload.effort = null;
       payload.direct = false;
       payload.model = null;
+    }
+    // Chats (no team): a product to build is never answered here, or drawn as a visual. The window makes the chat a
+    // project and sends the message there (PROJECT_NEEDED), where the team plans it. The window decides the same way
+    // before it sends (ui/chats.mjs needsProject); this is for a message it did not catch, with the same rules.
+    if (payload.projectId === "general" && !payload.team && !payload.agent && !payload.sharedProjectId && buildIntent(payload.text, { history: payload.history }).build) {
+      setTimeout(() => emit(payload.requestId, { type: "completed", text: PROJECT_NEEDED, usage: null, limits: [] } as ChatEvent), 0);
+      return payload.requestId;
     }
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
     const here = [...this.running.values()].filter((r) => r.projectId === payload.projectId);
@@ -1207,6 +1214,8 @@ export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: Cha
     if (event.type === "alive") continue;
     if (event.type === "completed" && (holdAll || event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)) || (library && libraryRequest(event.text)) || holdCompletion?.(event.text))) return event;
     if (holdAll && (event.type === "delta" || event.type === "started")) continue;
+    // The Manager in Chats says the message needs a project: only the marker reaches the window, which moves the chat.
+    if (event.type === "completed" && event.text.includes(PROJECT_NEEDED)) { emit({ ...event, text: PROJECT_NEEDED }); return null; }
     // A reply that must hold a visual never streams internal tags: from the first one, the rest waits for the check.
     if (holdCompletion && event.type === "delta") {
       if (hidden) continue;
@@ -1215,7 +1224,7 @@ export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: Cha
     if (open && event.type === "delta") {
       text += event.text;
       const start = text.trimStart();
-      if (PLAN_NEEDED.startsWith(start) || (details && (DETAIL_OPEN.startsWith(start) || start.startsWith(DETAIL_OPEN))) || (library && (LIBRARY_OPEN.startsWith(start) || start.startsWith(LIBRARY_OPEN)))) {
+      if (PLAN_NEEDED.startsWith(start) || PROJECT_NEEDED.startsWith(start) || (details && (DETAIL_OPEN.startsWith(start) || start.startsWith(DETAIL_OPEN))) || (library && (LIBRARY_OPEN.startsWith(start) || start.startsWith(LIBRARY_OPEN)))) {
         held.push(event);
         continue;
       }

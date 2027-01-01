@@ -1,4 +1,5 @@
-import { inlineVisualRequest } from '../main/visual-format.ts';
+import { buildIntent, inlineVisualRequest, PROJECT_NEEDED } from '../main/visual-format.ts';
+export { PROJECT_NEEDED };
 import { parsePlan } from './live-chat.mjs';
 // Several conversations per project, and "Ask anything" (a workspace for questions that belong to no
 // project). The conversation open now keeps its messages in `project.messages`, as before, so the rest
@@ -217,9 +218,12 @@ export function openChatName(project) {
   return project.name || '';
 }
 
-export function needsProject(text, wantsTeam = () => false) {
+// history: the chat's messages so far, so a follow-up ("lägg till en bana") to a product being talked about builds too.
+// The decision is main's buildIntent (visual-format.ts), the same one the Manager's prompt and the visual blocks use.
+export function needsProject(text, wantsTeam = () => false, history = []) {
   const t = String(text || '');
-  return !inlineVisualRequest(t) && (wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));
+  const turns = (history || []).map((m) => ({ role: m.kind === 'user' || m.role === 'user' ? 'user' : 'assistant', text: m.text || '' }));
+  return !inlineVisualRequest(t) && (wantsTeam(t) || buildIntent(t, { history: turns }).build || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));
 }
 
 // ---- The message queue ---------------------------------------------------------------------------

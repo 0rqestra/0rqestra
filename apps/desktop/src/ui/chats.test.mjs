@@ -143,6 +143,28 @@ describe('Native visuals stay in the chat', () => {
   });
 });
 
+// Philip's test on Windows, 1 January 2027: the exact prompt stayed in Chats and was drawn as a 3D graph, because the
+// window knew "spel" but not "racingspel". The window now reads main's buildIntent, with the chat's messages.
+describe('a product to build becomes a project, whatever its words', () => {
+  const RACING = 'Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.';
+  it('the racing prompt', () => {
+    expect(needsProject(RACING)).toBe(true);
+  });
+  it.each(['Skapa ett plattformsspel', 'Bygg en webbshop för kläder', 'Skapa en bokningssida för min frisörsalong', 'Gör ett schackprogram', 'Skapa en 3D-flygsimulator', 'Bygg ett CRM för mitt företag', 'Make a Discord bot that posts the weather'])('%s', (text) => {
+    expect(needsProject(text)).toBe(true);
+  });
+  it('questions and explanations stay answers', () => {
+    expect(needsProject('Hur bygger man ett racingspel?')).toBe(false);
+    expect(needsProject('Förklara hur en webbshop fungerar')).toBe(false);
+  });
+  it('a follow-up to a product the chat asked for', () => {
+    const messages = [{ id: 'u1', kind: 'user', text: 'Skapa en app för padelbokningar' }, { id: 'a1', kind: 'assistant', text: 'Vill du ha inloggning?' }];
+    expect(needsProject('Ja, bygg det', () => false, messages)).toBe(true);
+    expect(needsProject('Lägg till en karta över banorna', () => false, messages)).toBe(true);
+    expect(needsProject('Lägg till en karta över banorna')).toBe(false);
+  });
+});
+
 describe('the messages a long chat renders', () => {
   it('opens a chat on its newest messages', () => {
     expect(firstShownMessage(300, null, 'p:c')).toBe(300 - CHAT_WINDOW);

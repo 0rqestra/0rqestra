@@ -47,7 +47,60 @@ const PRODUCT_VERB = /(?<![\p{L}\p{N}_])(?:bygg|bygga|skapa|gör|göra|utveckla|
 const VISUAL_OBJECT = /(?<![\p{L}\p{N}_])(?:gör|skapa|rita|bygg|visa|generera|make|create|draw|build|show|generate)\s+(?:(?:en|ett|a|an|the|ny|nytt|new|enkel|enkelt|simple|interaktiv\w*|interactive|roterbar\w*|rotatable|3d)\s+){0,3}(?:graf\w*|diagram\w*|charts?|graphs?|plots?|figur\w*|figures?|yt(?:a|an|or)|surfaces?|kurv\w*|curves?|flödesschem\w*|flowcharts?|visualisering\w*|visuali[sz]ations?|illustration\w*)(?![\p{L}\p{N}_])/iu;
 // Work on a product: the team builds it, and no visual block stands in for it.
 export function productWork(message: string): boolean {
-  return PRODUCT_VERB.test(message) && PRODUCT.test(message) && !VISUAL_OBJECT.test(message);
+  return buildIntent(message).build;
+}
+
+// ---- What the person wants made: a product built by the team, or an answer --------------------------------------------
+// One decision for the whole app: the window (ui/chats.mjs needsProject: does a chat become a project?) and the main
+// process (the visual blocks, the Manager's prompt) both read it, so they can no longer disagree. They did: the window
+// had its own word list that knew "spel" but not "racingspel", so "Bygg ett … 3D-racingspel …" stayed an answer in Chats
+// and was drawn as a 3D graph (1 January 2027), while this file already called it a game.
+// It reads the request's shape, not a list of sentences: a request to make something, whose thing is a product. Swedish
+// joins words, so a word counts by its head (the last part: racing|spel, boknings|sida, flyg|simulator, webb|shop). A
+// list of what software has (a main menu, levels, opponents, a login) makes it a product too, and so does a follow-up
+// that changes what the conversation is already building. Rules that cannot tell leave it to the Manager
+// (PROJECT_NEEDED below), which reads the whole message.
+export interface IntentTurn { role?: string; kind?: string; text?: string }
+export interface IntentContext { history?: IntentTurn[]; inProject?: boolean }
+export interface BuildIntent { build: boolean; reason: string }
+
+// The Manager's answer in Chats when the person wants a product built: the window then makes the chat a project and
+// sends the message again there, where the team plans and builds it.
+export const PROJECT_NEEDED = "<orqestra-project-needed/>";
+
+const MAKE_VERB = /(?<![\p{L}\p{N}_])(?:bygg|bygga|bygger|skapa|skapar|gör|göra|utveckla|programmera|koda|implementera|designa|sätt upp|ta fram|skriv|skriva|build|create|make|develop|program|code|implement|design|set up|write|put together|jag vill ha|jag behöver|i want|i need|i'd like)(?![\p{L}\p{N}_])/iu;
+const CHANGE_VERB = /(?<![\p{L}\p{N}_])(?:ändra|uppdatera|fixa|rätta|lägg till|lägga till|ta bort|byt|byta|förbättra|gör (?:den|det|dem|spelet|appen|sidan)|förvandla|add|change|update|fix|remove|replace|improve|turn|convert|make (?:it|the))(?![\p{L}\p{N}_])/iu;
+// Heads of a product word. A compound ends with one of them: "racingspel", "bokningssidan", "todo-app".
+const HEADS = "spel|game|app|applikation|application|program|mjukvara|software|sida|site|sajt|webbplats|website|webpage|hemsida|shop|butik|store|simulator|system|verktyg|tool|plattform|platform|portal|tjänst|service|dashboard|bot|plugin|tillägg|extension|api|backend|frontend|server|spelmotor|engine|crm|cms|erp|saas|prototyp|prototype|mvp|shooter|multiplayer";
+const INFLECTION = "(?:en|et|er|erna|ar|arna|or|orna|n|s|ets|ens|ns|es)?";
+const PRODUCT_WORD = new RegExp(`(?<![\\p{L}\\p{N}_])[\\p{L}\\p{N}]*(?:${HEADS})${INFLECTION}(?![\\p{L}\\p{N}_])`, "iu");
+// Words ending like a head that are not products: a button ("knapp"), a surface side ("framsida"), a solar system.
+const NOT_PRODUCT = /(?<![\p{L}\p{N}_])(?:knapp\w*|happ\w*|framsid\w*|baksid\w*|insid\w*|utsid\w*|solsystem\w*|nervsystem\w*|ekosystem\w*|koordinatsystem\w*|ekvationssystem\w*|system of equations|program(?:met)? (?:på tv|i tv)|tv-program\w*|instagram\w*|diagram\w*|histogram\w*|flödesschema)(?![\p{L}\p{N}_])/iu;
+// What software has: naming two of these is describing a product, whatever it is called.
+const FEATURE = /(?<![\p{L}\p{N}_])(?:huvudmeny\w*|meny\w*|main menu|menu|nivå\w*|levels?|banor|banorna|bana|tracks?|motståndare|opponents?|fiender|enemies|spelare|players?|bilfysik|fysik\w*|physics|highscore\w*|poäng\w*|scores?|ljud\w*|sound|musik|music|kontroller|controls|inloggning\w*|login|log in|sign in|konto\w*|accounts?|användare|users?|databas\w*|database|betalning\w*|payments?|kundvagn\w*|cart|checkout|bokning\w*|bookings?|adminpanel\w*|admin|notiser|notifications|sökfunktion\w*|search|filter\w*|responsiv\w*|responsive|mörkt läge|dark mode|animation\w*|grafik|graphics|sparfunktion\w*|save games?|multiplayer|flerspelar\w*)(?![\p{L}\p{N}_])/giu;
+// A question about something, not a request to make it: "Hur bygger man ett spel?", "What is a CRM?".
+const QUESTION = /^\s*(?:hur|vad|varför|vilken|vilket|vilka|när|är det|kan man|ska man|bör man|how|what|why|which|when|is it|is there|should|does|do you know)\b/i;
+const POLITE_ASK = /(?<![\p{L}\p{N}_])(?:kan du|skulle du kunna|vill du|could you|can you|would you|please|snälla)(?![\p{L}\p{N}_])/iu;
+// Pointing at what the conversation is about: "bygg det", "gör om den", "build it".
+const POINTER = /(?<![\p{L}\p{N}_])(?:den|det|dem|denna|detta|dessa|spelet|appen|sidan|it|this|that|them|one)(?![\p{L}\p{N}_])/iu;
+
+const productNamed = (text: string) => PRODUCT_WORD.test(text.replace(new RegExp(NOT_PRODUCT.source, "giu"), " "));
+const features = (text: string) => new Set((text.match(FEATURE) ?? []).map((w) => w.toLowerCase().slice(0, 5))).size;
+
+export function buildIntent(message: string, context: IntentContext = {}): BuildIntent {
+  const text = String(message ?? "").slice(0, 4000);
+  if (!text.trim()) return { build: false, reason: "empty" };
+  // "Gör en graf av spelets poäng": the thing to make is the visual.
+  if (VISUAL_OBJECT.test(text) && !/(?<![\p{L}\p{N}_])(?:bygg|build|skapa|create|make|gör)\s+(?:(?:en|ett|a|an|the|ny|nytt|new)\s+)?[\p{L}\p{N}-]*(?:spel|game|app|sida|site)/iu.test(text)) return { build: false, reason: "a visual to draw" };
+  const asks = !QUESTION.test(text) || POLITE_ASK.test(text);
+  const make = MAKE_VERB.test(text) || CHANGE_VERB.test(text);
+  if (asks && make && (productNamed(text) || (PRODUCT_VERB.test(text) && PRODUCT.test(text)))) return { build: true, reason: "a product to make" };
+  if (asks && MAKE_VERB.test(text) && features(text) >= 2) return { build: true, reason: "a product described by its features" };
+  // A follow-up: a change to what is being built, or "bygg det" after a product was talked about.
+  const earlier = (context.history ?? []).slice(-6).filter((t) => (t.role ?? t.kind) === "user" || (t.role ?? t.kind) === "assistant").map((t) => String(t.text ?? ""));
+  const building = context.inProject || earlier.some((t) => productNamed(t) && (MAKE_VERB.test(t) || /<orqestra-plan\b/i.test(t)));
+  if (asks && building && (CHANGE_VERB.test(text) || (MAKE_VERB.test(text) && POINTER.test(text)))) return { build: true, reason: "a change to what is being built" };
+  return { build: false, reason: "an answer" };
 }
 // withPicture: the message comes with a picture, so "bild", "picture" or "image" alone is about that one.
 export function inlineVisualRequest(message: string, withPicture = false): boolean {
