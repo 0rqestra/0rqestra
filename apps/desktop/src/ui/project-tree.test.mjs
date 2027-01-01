@@ -976,3 +976,33 @@ describe('agentDoing', () => {
     expect(tree.work.some((w) => w.taskId === 't2')).toBe(false);
   });
 });
+
+import { addOutput } from './live-chat.mjs';
+
+describe('the product stays under the model that started it', () => {
+  // Philip 1 Jan: the product box jumped between the builders' columns while they wrote, because its maker was
+  // picked by the last time each one wrote (o.at), which every streamed word moves.
+  const tasks = [
+    { id: 't1', title: 'Physics', status: 'working', files: [{ path: 'game/physics.js' }], product: 'p1' },
+    { id: 't2', title: 'Server', status: 'working', files: [{ path: 'game/server.js' }], product: 'p1' },
+    { id: 't3', title: 'Tracks', status: 'working', files: [{ path: 'game/tracks.js' }], product: 'p1' },
+  ];
+  const agents = [['t1', 'a1', 'claude-haiku-4-5', 'claude'], ['t2', 'a2', 'gpt-6.3', 'codex'], ['t3', 'a3', 'gpt-6.3', 'codex']];
+  const tools = [{ id: 'claude', models: [{ id: 'claude-haiku-4-5' }] }, { id: 'codex', models: [{ id: 'gpt-6.3' }] }];
+  const products = [{ id: 'p1', name: 'Racing game', kind: 'app', building: true, plannedIds: ['p1'], entry: 'game/index.html', progress: { done: 0, total: 3 } }];
+  it('keeps the same maker and place while the builders take turns writing', () => {
+    let outputs = [];
+    let t = 1000;
+    for (const [taskId, agentId, model, tool] of agents) outputs = addOutput(outputs, { taskId, agentId, kind: 'work', text: 'x', model, tool }, (t += 10));
+    const seen = new Set();
+    for (let step = 0; step < 6; step += 1) {
+      const [taskId, agentId, model, tool] = agents[step % 3];
+      outputs = addOutput(outputs, { taskId, agentId, kind: 'work', text: 'x'.repeat(step + 2), model, tool }, (t += 100));
+      const tree = projectTree({ tools, messages: [{ id: 'm1', kind: 'team', run: { status: 'running', tasks, outputs } }], products, now: t });
+      const p = tree.products[0];
+      seen.add(`${p.maker}@${Math.round(treeLayout(tree, {}).pos[p.id].x)}`);
+    }
+    expect(seen.size).toBe(1);
+    expect([...seen][0]).toContain(':a1:');
+  });
+});

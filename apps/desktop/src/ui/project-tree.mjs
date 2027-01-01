@@ -285,7 +285,9 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
         }
       }
     }
-    makers.sort((a, b) => (a.at || 0) - (b.at || 0));
+    // Who made it: the one that started first (since), never the one that wrote last (at moves with every streamed
+    // word, and the product would jump between its builders' columns while they take turns).
+    makers.sort((a, b) => (a.since || 0) - (b.since || 0) || a.id.localeCompare(b.id));
     const maker = makers.find((w) => !w.failed) || makers[0] || null;
     const builders = makers.filter((w) => w !== maker && !w.failed);
     const visible = (w) => w && shownIds.has(w.id);
