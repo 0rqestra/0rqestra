@@ -156,7 +156,7 @@ export function visualReviewParts(input: {
     `The person's goal: ${plan.goal}`,
     `Product brief:\n${briefText(plan.brief)}`,
     `The product: ${target.name} (${target.kind === "document" ? `the document ${target.entry}, shown as a page` : `the web page ${target.entry}`}).`,
-    `The pictures, in order:\n${list(shots.map((s, i) => `Picture ${i + 1}: ${specs.get(s.name)?.what ?? s.name}`))}`,
+    `The pictures, in order:\n${list(shots.map((s, i) => `Picture ${i + 1}: ${specs.get(s.name.replace(/\.(jpe?g|png)$/i, ""))?.what ?? s.name}`))}`,
     consoleErrors.length ? `Errors the page wrote to its console:\n${list(consoleErrors.slice(0, 12).map((e) => clip(e, 300)))}` : "The page wrote no errors to its console.",
     failedRequests.length ? `Files or addresses the page asked for that failed or were blocked (the preview allows only the product's own files, no internet):\n${list(failedRequests.slice(0, 12).map((e) => clip(e, 300)))}` : "Every file the page asked for loaded.",
     ...(round > 0 && earlier.length ? [`This is look ${round + 1}: the team changed the product after these earlier findings. Check that each is fixed:\n${list(earlier)}`] : []),

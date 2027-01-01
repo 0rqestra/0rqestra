@@ -5,7 +5,7 @@ import { splitSharedScope } from "../teams/shared-tasks";
 import type { SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import fs from "node:fs";
 import path from "node:path";
-import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, session, shell, type IpcMainInvokeEvent } from "electron";
 import { readableFile } from "../pdf/pdf-text";
 import { readStill, saveStill, stillFile, type StillSender } from "./product-stills";
 import { markdownToDocx } from "../docs/docx";
@@ -29,6 +29,7 @@ import { safeRelativePath } from "./plan";
 import { choosePreviewSource, type Product } from "../preview/products";
 import { publishFindings } from "../preview/publish-check";
 import { rememberPreviewHost } from "../preview/preview-protocol";
+import { createProductCapture, type CaptureSession, type CaptureWindow } from "../preview/capture";
 import { CheckpointStore } from "./checkpoint";
 import { reportWork } from "../quit-guard";
 import { ProjectDecisions } from "./communication";
@@ -84,6 +85,12 @@ export function registerTeamIpc(
   const accessStore = new AccessStore(base());
   if (webSearch) service.useWebSearch(webSearch);
   service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId), sandbox: commandSandbox }));
+  // Visual quality control (team/visual-check.ts): a finished product is shown in a hidden, locked window (preview/capture.ts)
+  // and a reviewer looks at the pictures, kept under user data, never in the project's folder.
+  service.useCapture(createProductCapture({
+    createWindow: (options) => new BrowserWindow(options) as unknown as CaptureWindow,
+    session: (partition) => session.fromPartition(partition) as unknown as CaptureSession,
+  }, path.join(base(), "product-checks")));
   // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
   // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
   const autonomy = new AutonomyStore(path.join(base(), "github-autonomy.json"));
