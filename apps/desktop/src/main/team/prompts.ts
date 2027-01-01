@@ -1,5 +1,5 @@
 import { contractText } from "./dependencies";
-import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanBrief, type PlanTask } from "./plan";
 import { APP_RULES, DOCUMENT_RULES, VERIFY_RULES, WEB_RULES } from "../providers/history";
 import { MATH_FORMAT } from "../providers/math-format";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
@@ -65,6 +65,20 @@ export function chatAgentText(agent: AgentRef, skills: readonly { id: string; na
 // the change. Instructions are short and said once (Stage 3): they are paid for on every call.
 const fileBlocks = (files: { path: string; content: string }[]) => files.map((f) => `--- ${f.path} ---\n${f.content}`).join("\n\n");
 const list = (items: string[]) => items.map((i) => `- ${i}`).join("\n");
+
+// The plan's product brief (plan.ts PlanBrief), the same for every task of a run, so it sits in the fixed part right after
+// the project goal: every worker builds toward one vision and quality bar, and every reviewer judges against them. A plan
+// without a brief (an older plan, a small change) adds nothing.
+const nonEmpty = (text: string | null): string[] => (text ? [text] : []);
+export function briefText(brief: PlanBrief | undefined, review = false): string | null {
+  if (!brief) return null;
+  return [
+    ...(brief.vision ? [`Product vision: ${brief.vision}`] : []),
+    ...(brief.quality.length ? [`Quality bar for the whole product (${review ? "a delivery that misses it or does not fit the rest of the product is a problem" : "your part must meet it and fit the rest"}):\n${list(brief.quality)}`] : []),
+    ...(brief.notAsked.length ? [`Not asked for (do not build these${review ? "; anything from this list that was built anyway is a problem: have it removed" : ""}):\n${list(brief.notAsked)}`] : []),
+  ].join("\n") || null;
+}
+
 // The web preview rules matter only for files a browser shows.
 const isWeb = (task: PlanTask) => task.deliverables.some((d) => /\.(html?|css)$/i.test(d));
 const isApp = (task: PlanTask) => task.deliverables.some((d) => /(^|\/)package\.json$/i.test(d));
@@ -115,6 +129,7 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
       "A listed file that needs no change: an empty edit block (the opening line, then the closing line).",
     ].join("\n"),
     `Project goal: ${plan.goal}`,
+    ...nonEmpty(briefText(plan.brief)),
     ...(plan.contracts?.length ? [contractText(plan.contracts)] : []),
     ...(resolved.shared?.length ? [sharedText(resolved.shared)] : []),
   ];
@@ -243,6 +258,7 @@ export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef
       '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>',
     ].join("\n"),
     `Project goal: ${plan.goal}`,
+    ...nonEmpty(briefText(plan.brief, true)),
     ...(plan.contracts?.length ? [contractText(plan.contracts)] : []),
     ...(resolved.shared?.length ? [sharedText(resolved.shared)] : []),
   ];
