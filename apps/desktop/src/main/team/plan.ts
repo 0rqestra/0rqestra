@@ -1,5 +1,6 @@
 import { enforceDependencies, parseContracts, type AddedDependency, type Contract } from "./dependencies";
 import { isCapability, isReport, ROLE_CAPABILITIES, type Capability, type Permission } from "./assignment";
+import { parseRunDeclaration, type RunDeclaration } from "../preview/run-spec";
 
 // A plan from the Manager: tasks for the roles in the tree, their order, and the files each one
 // delivers. Everything here comes from a model and then from the window, so it is validated before
@@ -99,6 +100,9 @@ export interface PlanProduct {
   name: string;
   folder: string;
   kind?: "document";
+  // How the product is installed, built and started (preview/run-spec.ts): the builder writes the same in orqestra.json in
+  // the product's folder, and package.json scripts to match. Optional: a plain page needs none.
+  run?: RunDeclaration;
 }
 
 export interface Plan {
@@ -178,7 +182,8 @@ function parseProducts(value: unknown): PlanProduct[] {
     const folder = p.folder === undefined || p.folder === null || p.folder === "" || p.folder === "." ? "" : safeRelativePath(p.folder);
     if (!PRODUCT_ID.test(id) || !name || folder === null) throw new Error(`Product ${index + 1} needs an id, a name and a plain folder name.`);
     // "document": a written report the app shows as a page and saves as Word.
-    return { id, name, folder, ...(p.kind === "document" ? { kind: "document" as const } : {}) };
+    const run = p.kind === "document" ? null : parseRunDeclaration(p.run);
+    return { id, name, folder, ...(p.kind === "document" ? { kind: "document" as const } : {}), ...(run ? { run } : {}) };
   });
   if (new Set(products.map((p) => p.id)).size !== products.length) throw new Error("Two products have the same id.");
   if (new Set(products.map((p) => p.folder.toLowerCase())).size !== products.length) throw new Error("Two products use the same folder.");

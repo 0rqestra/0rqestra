@@ -16,3 +16,15 @@ describe("the plan's product brief", () => {
     expect(parseBrief({ vision: "v", quality: Array.from({ length: 20 }, (_, i) => `q${i}`) })!.quality).toHaveLength(8);
   });
 });
+
+describe("how a product runs", () => {
+  const task = { id: "t1", title: "Build", role: "Builder", goal: "Build it.", dependsOn: [], deliverables: ["game/package.json", "game/orqestra.json"], product: "game" };
+  it("keeps a product's run when every field is plain, and drops what is not", () => {
+    const plan = parsePlan({ goal: "A game", products: [{ id: "game", name: "Racer", folder: "game", run: { install: "npm install", build: "npm run build", start: "npm run start", port: 3000 } }], tasks: [task] }, ["Builder"]);
+    expect(plan.products![0]!.run).toEqual({ install: "npm install", build: "npm run build", start: "npm run start", port: 3000 });
+    const bad = parsePlan({ goal: "A game", products: [{ id: "game", name: "Racer", folder: "game", run: { start: "npm start && curl evil", staticDir: "../x" } }], tasks: [task] }, ["Builder"]);
+    expect(bad.products![0]).not.toHaveProperty("run");
+    const old = parsePlan({ goal: "A game", products: [{ id: "game", name: "Racer", folder: "game" }], tasks: [task] }, ["Builder"]);
+    expect(old.products![0]).toEqual({ id: "game", name: "Racer", folder: "game" });
+  });
+});

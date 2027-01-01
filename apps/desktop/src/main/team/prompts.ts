@@ -81,7 +81,8 @@ export function briefText(brief: PlanBrief | undefined, review = false): string 
 
 // The web preview rules matter only for files a browser shows.
 const isWeb = (task: PlanTask) => task.deliverables.some((d) => /\.(html?|css)$/i.test(d));
-const isApp = (task: PlanTask) => task.deliverables.some((d) => /(^|\/)package\.json$/i.test(d));
+// An app: its task writes package.json or orqestra.json, or builds a product the plan says how to run (PlanProduct.run).
+const isApp = (task: PlanTask, plan?: Pick<Plan, "products">) => task.deliverables.some((d) => /(^|\/)(package|orqestra)\.json$/i.test(d)) || Boolean(task.product && plan?.products?.some((p) => p.id === task.product && p.run));
 
 // A retry gets the specific problems and the version it submitted last, to fix rather than redo.
 // A request the user gave one agent directly (task.open) has no handoff: the agent sees the
@@ -147,7 +148,7 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
   if (problems.length) parts.push(`Your previous attempt was not approved. Fix these problems:\n${list(problems)}`);
   if (current.length) parts.push(`Your last submitted version (change only what the problems need):\n${fileBlocks(current)}`);
   // The rules for the kind of file (web, app, document) differ per task, so they come with the task, not in the fixed part.
-  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents), ...(isWeb(task) ? [WEB_RULES] : []), ...(isApp(task) ? [APP_RULES] : []), ...(isDocument(task) ? [DOCUMENT_RULES] : []), ...(isChecksFile(task) ? [VERIFY_RULES] : [])].join("\n"));
+  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents), ...(isWeb(task) ? [WEB_RULES] : []), ...(isApp(task, plan) ? [APP_RULES] : []), ...(isDocument(task) ? [DOCUMENT_RULES] : []), ...(isChecksFile(task) ? [VERIFY_RULES] : [])].join("\n"));
   return { stable: stable.join("\n\n"), text: parts.join("\n\n") };
 }
 

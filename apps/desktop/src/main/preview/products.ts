@@ -5,6 +5,7 @@ import { safeRelativePath } from "../team/plan";
 import { inside, listFiles } from "../team/workspace";
 import { detectKind, type AppKind } from "../sandbox/app-kind";
 import { builtExecutable } from "../sandbox/desktop-launch";
+import { resolveRunSpec, type RunSpec } from "./run-spec";
 
 // Products are what the team builds in a project's folder: web pages, apps and reports.
 // The tree shows each product as a
@@ -31,6 +32,9 @@ export interface Product {
   appKindReason?: string;
   // An app that is only in the project's cloud workspace: it runs on Orqestra's servers, never on this computer.
   cloudOnly?: boolean;
+  // For an app: how it says it runs (run-spec.ts: orqestra.json, then package.json), the same as the visual check and the
+  // cloud host read. The sandbox still starts its "dev" or "start" script (sandbox/app-kind.ts scriptOrder).
+  run?: Pick<RunSpec, "how" | "script" | "source" | "reason">;
 }
 
 const depth = (file: string) => file.split("/").length;
@@ -139,14 +143,15 @@ export function findProducts(root: string): Product[] {
         name = null;
       }
     }
-    let kindInfo: { appKind?: AppKind; appKindReason?: string } = {};
+    let kindInfo: { appKind?: AppKind; appKindReason?: string; run?: NonNullable<Product["run"]> } = {};
     if (kind === "app") {
       const rel = (f: string) => (folder ? f.slice(folder.length + 1) : f);
       const read = (r: string) => { try { const full = inside(root, folder ? `${folder}/${r}` : r); return fs.statSync(full).size < 400_000 ? fs.readFileSync(full, "utf8") : null; } catch { return null; } };
       let pkg: unknown;
       try { pkg = entry.endsWith(".exe") || entry.endsWith(".AppImage") ? null : JSON.parse(read("package.json") ?? "null"); } catch { pkg = null; }
       const guess = detectKind({ packageJson: pkg, files: own.map(rel), read });
-      kindInfo = { appKind: guess.kind, appKindReason: guess.reason };
+      const spec = pkg ? resolveRunSpec({ read }) : null;
+      kindInfo = { appKind: guess.kind, appKindReason: guess.reason, ...(spec ? { run: { how: spec.how, script: spec.script, source: spec.source, reason: spec.reason } } : {}) };
     }
     return {
       ...kindInfo,

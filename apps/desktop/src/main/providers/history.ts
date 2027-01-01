@@ -71,7 +71,8 @@ export const HANDOFF_RULES = [
 export const WEB_RULES = [
   "A web page or web app is a product the user can preview in the app: give it an index.html (in its own folder when the",
   "project has several products), plain HTML, CSS and JavaScript with relative links, and no build step. It cannot load",
-  "anything from the internet (no CDNs, web fonts or APIs), so everything it needs must be in its own files.",
+  "anything from the internet (no CDNs, web fonts or APIs), so everything it needs must be in its own files. A product that",
+  "needs npm libraries or a build step is a Node.js app instead (the app rules say how); its packages are installed for it.",
 ].join("\n");
 // Only for whoever plans: an ambitious site is split so several models build it together.
 export const WEB_PLAN_RULE = [
@@ -83,9 +84,14 @@ export const WEB_PLAN_RULE = [
 
 // Apps with a server or packages run in a locked container in the app (main/sandbox). They need these to start.
 export const APP_RULES = [
-  "Prefer plain web pages. Only when the product needs a server or npm packages, make it a Node.js app: a package.json",
-  "with a \"dev\" or \"start\" script (and the packages it needs), whose server listens on process.env.PORT (3000) and host",
-  "0.0.0.0. The app installs the packages and runs it in an isolated container with no keys; keep the build simple.",
+  "Prefer plain web pages. When the product needs a server, npm packages (a library such as three.js, a framework) or a",
+  "bundler, make it a Node.js app: a package.json with the packages it needs and a \"start\" script that serves the product on",
+  "process.env.PORT (3000) and host 0.0.0.0 (for a Vite app: \"build\": \"vite build\" and \"start\": \"vite build && vite preview",
+  "--host 0.0.0.0 --port 3000\"; a \"dev\" script too if you like). Say how it runs in one place: an orqestra.json in the product's",
+  "folder, plain JSON with only these keys, commands as plain words: {\"install\": \"npm install\", \"build\": \"npm run build\",",
+  "\"start\": \"npm run start\", \"port\": 3000}, or for files served after a build {\"build\": \"npm run build\", \"dir\": \"dist\"}. The",
+  "app installs the packages, starts it in an isolated container with no keys, and opens it to check it; so does the cloud host.",
+  "A plan sets the same on the product: \"run\": {\"install\": ..., \"build\": ..., \"start\": ..., \"port\": 3000} or {\"build\": ..., \"staticDir\": \"dist\"}.",
 ].join("\n");
 
 // The checks the published app is verified with (cloud: hosting/verify-spec.ts, which reads this format strictly). Only whoever
