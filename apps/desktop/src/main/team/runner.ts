@@ -48,6 +48,7 @@ import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, NO_REVIEW_NEEDED, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
+import { productSignature, shotsFor, VISUAL_ROUNDS, visualFindings, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, type CaptureProduct, type VisualOutcome, type VisualState } from "./visual-check";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult, missingFiles } from "./mission";
 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
@@ -167,6 +168,9 @@ export type TeamEvent =
   | { type: "integration"; result: IntegrationResult }
   // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
   | { type: "tests"; running?: boolean; result?: TestResult }
+  // The finished product looked at in the app's preview (visual-check.ts): checking, findings sent back (fixing), approved,
+  // reported with what remains after the last round, or skipped with the reason.
+  | { type: "visual"; productId: string; name: string; state: VisualState; round: number; fixed: number; problems: string[]; note?: string }
   // Phase 7.1: a provider request with no output yet after slowMs (started: the provider's process is alive and began the
   // reply), reported once per request; nothing about the request changes.
   // checking: silent past its limit (watchdog.ts), it gets a grace period before it is stopped; quietMs and activity say
@@ -307,6 +311,9 @@ export interface RunOptions {
   // server, database, sign-in, file, network or secret work and for work a review rejected before. The app turns it on
   // for every run (team-service.ts); without it every task is reviewed, as before.
   reviewByRisk?: boolean;
+  // Visual quality control (visual-check.ts): shows a finished product in a locked, hidden window and gives back pictures,
+  // console errors and failed requests. The desktop app sets it (preview/capture.ts); without it nothing is looked at.
+  captureProduct?: CaptureProduct;
 }
 
 // The agents a run may give work to: everyone but the Manager (strict Manager role).
@@ -646,6 +653,8 @@ export class TeamRun {
   // testsOnly: the author's own check failed on the project's tests and nothing else.
   private readonly rejectedVersion = new Map<string, { files: Map<string, string>; reason: TaskReason | null; testsOnly?: boolean }>();
   private readonly followUpRedo = new Set<string>();
+  // Visual quality control (visual-check.ts): how each product's looks went, and the findings of its last look.
+  private readonly visual = new Map<string, VisualOutcome & { earlier: string[]; retry?: boolean; seen?: string }>();
   // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
   private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean; pictures: Set<string> }>();
   // Pictures a task's agents look at: its referenced files and those they asked for.
@@ -1223,7 +1232,7 @@ The user answered: ${q.answer}`);
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
-  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[] }): Promise<string> {
     let queueMs = 0;
     let place: RequestPlace;
     for (;;) {
@@ -1288,7 +1297,7 @@ The user answered: ${q.answer}`);
     return this.billing(tool) === "Orqestra AI" || (isConnectionId(tool) && this.o.adapters.connections?.billing?.(tool) === "orqestra");
   }
 
-  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }, place: RequestPlace): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[] }, place: RequestPlace): Promise<string> {
     // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
@@ -1357,7 +1366,7 @@ The user answered: ${q.answer}`);
       throw new ProviderFailure(limit ? "Out of usage" : "Route disabled by your provider settings", limit ? "usage_limit" : "not_subscription", agent.tool, agent.id, agent.name, model, limit?.reset ?? null, model && !sharedLimits.limit(agent.tool) ? model : undefined);
     }
     const pictures = adapter.takesImages && (meta.kind === "worker" || meta.kind === "review")
-      ? (this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
+      ? (meta.pictures ?? this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
     for (const p of pictures) session?.pictures.add(p.path);
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
     // Its reserved place becomes a request made; what it may cost stays held until it ends.
@@ -3878,6 +3887,126 @@ The user answered: ${q.answer}`);
     return true;
   }
 
+  // Visual quality control (visual-check.ts), once the run's other checks passed: each product the run wrote and the app
+  // can show is captured (desktop and phone pictures, console errors, failed requests) and looked at by a reviewer whose
+  // AI takes pictures. Findings go back to the tasks that wrote the product (reviewed again after the fix) and the product
+  // is looked at again, at most VISUAL_ROUNDS times; then it is reported with what remains, never failed. A fix the
+  // budget cannot pay for waits (holdForBudget). Returns true when a task was reopened.
+  private async checkVisual(): Promise<boolean> {
+    const capture = this.o.captureProduct;
+    const { plan, workspace } = this.o;
+    if (!capture || !this.active_ || !plan.products?.length) return false;
+    const written = [...this.written.values()].map((w) => w.path);
+    const read = (rel: string) => readFiles(workspace, [rel], 400_000).find((f) => f.path.toLowerCase() === rel.toLowerCase())?.content ?? null;
+    const { targets, skipped } = visualTargets(plan.products, written, read);
+    for (const s of skipped) if (!this.visual.has(s.id)) this.noteVisual({ id: s.id, name: s.name, state: "skipped", rounds: 0, fixed: 0, problems: [], note: s.reason });
+    const filesOf = (id: string) => this.outputs.get(id)?.files ?? [];
+    const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "");
+    const due = targets.filter((t) => {
+      const v = this.visual.get(t.id);
+      if (v && (v.state === "approved" || v.state === "reported" || (v.state === "skipped" && !v.retry))) return false;
+      // A product with a part that did not finish is not looked at (that part's own problem is reported).
+      return visualOwners(t, plan.tasks, this.writerOf, filesOf, []).every(finished);
+    });
+    if (!due.length) return false;
+    const reviewer = visualReviewer(this.team(), (a) => Boolean(adapterOf(this.o.adapters, a.tool).takesImages), (a) => a.ready !== false && !this.exhausted.has(a.tool));
+    if (!reviewer) {
+      for (const t of due) this.noteVisual({ id: t.id, name: t.name, state: "skipped", rounds: this.visual.get(t.id)?.rounds ?? 0, fixed: 0, problems: [], note: "no reviewer in the team can look at pictures (a Reviewer on an AI that takes images, such as Claude or Codex)" });
+      return false;
+    }
+    let reopened = false;
+    for (const t of due) {
+      if (this.stopped) return false;
+      const before = this.visual.get(t.id);
+      const round = before?.state === "fixing" ? before.rounds : 0;
+      const owners = visualOwners(t, plan.tasks, this.writerOf, filesOf, []);
+      const anchor = owners[owners.length - 1] ?? plan.tasks[plan.tasks.length - 1]!.id;
+      const carried = { rounds: round, fixed: before?.fixed ?? 0, earlier: before?.earlier ?? [] };
+      // The fix changed none of the product's files: another look would only repeat the findings.
+      const signature = productSignature(workspace, t.folder);
+      if (before?.state === "fixing" && before.seen === signature) {
+        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems: before.problems, ...carried });
+        continue;
+      }
+      this.noteVisual({ id: t.id, name: t.name, state: "checking", problems: [], ...carried });
+      let shot: Awaited<ReturnType<CaptureProduct>> = null;
+      let why = "";
+      try {
+        shot = await capture({ workspace, folder: t.folder, entry: t.entry, kind: t.kind, shots: shotsFor(t) });
+      } catch (error) {
+        why = (error as Error).message;
+      }
+      if (this.stopped) return false;
+      if (!shot?.shots.length) {
+        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: `the app could not show it${why ? ` (${why.slice(0, 200)})` : ""}` });
+        continue;
+      }
+      const parts = visualReviewParts({ plan, target: t, shots: shot.shots, consoleErrors: shot.consoleErrors, failedRequests: shot.failedRequests, round, earlier: carried.earlier });
+      let text: string;
+      try {
+        text = await this.ask(reviewer, parts, { taskId: anchor, kind: "review", attempt: round + 1, pictures: shot.shots });
+      } catch (error) {
+        if (error instanceof Stopped) return false;
+        const message = (error as Error).message;
+        if (error instanceof ProviderFailure && error.reason === "usage_limit" && !error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        const note = RESOURCE_LIMIT.test(message) ? "the budget was used up before it could be looked at" : `${reviewer.name} could not look at it (${message.slice(0, 200)})`;
+        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note });
+        continue;
+      }
+      const review = parseReview(text);
+      if (review.approved) {
+        this.noteVisual({ id: t.id, name: t.name, state: "approved", problems: [], ...carried });
+        continue;
+      }
+      if (!review.readable) {
+        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: `${reviewer.name}'s answer could not be read` });
+        continue;
+      }
+      if (round >= VISUAL_ROUNDS) {
+        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems: review.problems, ...carried });
+        continue;
+      }
+      const fix = visualOwners(t, plan.tasks, this.writerOf, filesOf, review.problems).filter(finished);
+      const findings = visualFindings(reviewer.name, t, review.problems);
+      const next = { id: t.id, name: t.name, state: "fixing" as const, problems: review.problems, rounds: round + 1, fixed: carried.fixed + review.problems.length, earlier: review.problems, seen: signature };
+      if (this.outOfBudget()) {
+        // The fix waits for more budget: a resume makes it (the findings are kept with each task).
+        for (const id of fix) this.holdForBudget(plan.tasks.find((x) => x.id === id)!, findings);
+        this.noteVisual({ ...next, rounds: round });
+        continue;
+      }
+      if (!this.sendVisual(fix, findings)) {
+        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems: review.problems, ...carried });
+        continue;
+      }
+      this.noteVisual(next);
+      reopened = true;
+    }
+    return reopened;
+  }
+
+  // The tasks that wrote a product get the visual findings as a fix round, reviewed again like any redo (as sendBack).
+  private sendVisual(owners: string[], findings: string[]): boolean {
+    const { workspace, plan } = this.o;
+    let reopened = false;
+    for (const id of owners) {
+      const t = plan.tasks.find((x) => x.id === id);
+      if (!t || this.stopped || !this.active_) continue;
+      this.followUpRedo.add(id);
+      const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, files);
+      this.carryBack(t, findings, files);
+      this.set(t, "waiting", null, 0, `The visual check of the finished product found problems: ${findings[1]?.replace(/^- /, "") ?? ""}`.slice(0, 300));
+      reopened = true;
+    }
+    return reopened;
+  }
+
+  private noteVisual(o: VisualOutcome & { earlier?: string[]; retry?: boolean; seen?: string }): void {
+    this.visual.set(o.id, { ...o, earlier: o.earlier ?? [] });
+    this.o.emit({ type: "visual", productId: o.id, name: o.name, state: o.state, round: o.rounds, fixed: o.fixed, problems: o.problems.slice(0, 8), ...(o.note ? { note: o.note } : {}) });
+  }
+
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
     const notes = resolved.indexNotes ?? [];
     const folderNotes = resolved.folderNotes?.filter((note) => note.agentId === agent.id) ?? [];
@@ -4731,6 +4860,9 @@ The user answered: ${q.answer}`);
             // A part that waited for this review's approval runs next.
             if (await this.finalReview() || plan.tasks.some((t) => ["waiting", "queued"].includes(this.status.get(t.id) ?? ""))) continue;
           }
+          // The finished product, looked at once everything else passed (visual-check.ts); its findings reopen the tasks
+          // that wrote it, and the loop checks and looks again after the fix.
+          if (!this.stopped && !failure && this.o.captureProduct && await this.checkVisual()) continue;
           // Only a teammate's file is missing: look again in a moment (Stop ends the wait), until fileWait runs out.
           const waits = [...this.awaitingFiles.entries()].filter(([id]) => this.status.get(id) === "queued");
           if (!this.stopped && !failure && waits.length) {
@@ -4775,6 +4907,7 @@ The user answered: ${q.answer}`);
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
+    parts.push(...visualSummary([...this.visual.values()]).map((l) => l.replace(/[.\s]+$/, "")));
     // The project's own build and tests decide too: a run whose checks fail is not done, however its reviews went.
     if (this.build) parts.push(this.build.ok ? "The project builds" : "The project's build fails");
     if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
