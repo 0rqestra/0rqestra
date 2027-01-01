@@ -4095,9 +4095,12 @@ The user answered: ${q.answer}`);
     const resolved = { handoff: whole.handoff!, attachments: [], earlier: waiting.map((t) => `Task ${t.id} (${t.title}): ${this.outputs.get(t.id)?.summary ?? ""}`), problems: [], provided: [], dependents: [], shared: this.sharedDocs() };
     this.o.emit({ type: "task", taskId: last.id, status: "reviewing", agentId: reviewer.id, attempt: this.finalRounds + 1, note: recheck ? "One review of the whole job: re-checking the fixes" : "One review of the whole job" } as TeamEvent);
     const parts = reviewPromptParts(plan, whole, reviewer, teamMode ? { id: "team", name: "The team", role: "several agents" } : builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck);
+    // Tool mode: the reviewer of the whole gets its own copy of the project as delivered, so it can install, build, start
+    // and try the product as the person will, not only read the files. Whatever it changes is thrown away with the copy.
+    const wholeCopy = this.reviewCopyFor({ ...whole, deliverables: paths, extra: [] }, reviewer);
     let text: string;
     try {
-      text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
+      text = await this.ask(reviewer, wholeCopy ? toolReviewParts(parts) : parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1, ...(wholeCopy ? { tools: { folder: wholeCopy.dir } } : {}) });
     } catch (error) {
       // Stopped: the parts still wait for the review, and the run ends as stopped like any other.
       if (error instanceof Stopped) return false;
@@ -4136,6 +4139,8 @@ The user answered: ${q.answer}`);
       }
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
       return false;
+    } finally {
+      wholeCopy?.remove();
     }
     const review = parseReview(text);
     // Approved, it covers every task of the job: Review changes ticks only the files of tasks a reviewer approved, so a task

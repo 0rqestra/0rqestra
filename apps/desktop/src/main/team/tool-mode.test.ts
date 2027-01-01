@@ -133,7 +133,7 @@ describe("a team run with tools", () => {
     const claude = new ToolFake("claude", (r) => (r.text.includes("Deliver exactly these files: game.js")
       ? { files: { "game.js": "export const game = 1;", "node_modules/three/index.js": "three" } }
       : { files: { "index.html": "<script src=game.js></script>" }, run: "const fs=require('fs');process.stdout.write(String(fs.existsSync('node_modules/three/index.js')))" }));
-    const codex = new ToolFake("codex", () => ({}));
+    const codex = new ToolFake("codex", () => ({}), undefined, ["game.js", "index.html"]);
     const { events, finished } = await run(plan, claude, codex, { mode: "solo" });
     expect(events).toContainEqual(expect.objectContaining({ type: "mode", mode: "solo" }));
     const work = claude.seen.filter((s) => !s.review);
@@ -147,6 +147,14 @@ describe("a team run with tools", () => {
     expect(finished.status).toBe("done");
     // The copy goes when the run ends.
     expect(fs.existsSync(work[0]!.request.workFolder!)).toBe(false);
+    // The one review of the whole job also gets its own copy of the project as delivered (both tasks' files), so it can
+    // build and try the product; the copy is thrown away after the review.
+    const whole = codex.seen.find((s) => s.review && /whole job/i.test(s.request.text))!;
+    expect(whole.request.workFolder?.startsWith(copies)).toBe(true);
+    expect(whole.request.workFolder).not.toBe(work[0]!.request.workFolder);
+    expect(whole.inFolder).toMatchObject({ "game.js": "export const game = 1;", "index.html": "<script src=game.js></script>" });
+    expect(whole.request.text).toContain(TOOL_REVIEW.split("\n")[0]);
+    expect(fs.existsSync(whole.request.workFolder!)).toBe(false);
   });
 
   it("answers in text as before when tool mode is off, or when the AI cannot run tools", async () => {
