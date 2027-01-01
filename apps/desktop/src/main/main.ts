@@ -83,6 +83,7 @@ const ensureDir = (dir: string): string => {
   return dir;
 };
 import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
+import { useCaptureSandbox } from "./preview/capture";
 import { registerAccessIpc } from "./access/access-ipc";
 import { managerLibrary } from "./workspace/manager-library";
 import { claimSingleInstance } from "./single-instance";
@@ -303,7 +304,8 @@ setApprover((request: ApprovalRequest) => {
   approvals = ask.catch(() => false);
   return ask.catch(() => false);
 });
-registerSandboxIpc(isFromMainWindow, () => mainWindow);
+// The visual check starts a finished app in the same locked sandbox to look at it (preview/capture.ts).
+useCaptureSandbox(registerSandboxIpc(isFromMainWindow, () => mainWindow));
 setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
