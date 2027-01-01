@@ -391,7 +391,7 @@ const STRICT_QUESTIONS = "Ask a question only when you truly cannot go on withou
 const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
 export const COMPACT_PLAN_FORMAT = [
   "<orqestra-plan>",
-  '{"goal": "A workout log", "team": [{"role": "Developer", "name": "Page builder", "why": "Builds the page"}, {"role": "Reviewer", "name": "Fresh eyes", "why": "Checks it"}], "products": [{"id": "log", "name": "Workout log", "folder": "log"}], "tasks": [{"id": "t1", "title": "Build the page", "role": "Developer", "requires": ["code"], "product": "log", "goal": "A page to add a set and list sets, saved in localStorage.", "dependsOn": [], "deliverables": ["log/index.html"], "handoff": {"acceptance": ["A new set shows in the list", "The list survives a reload"]}}]}',
+  '{"goal": "A workout log", "brief": {"vision": "A calm, fast log you can fill in between sets on a phone.", "quality": ["Adding a set takes one tap and the list updates at once", "Readable and usable at phone width", "Consistent spacing and one accent colour"], "notAsked": ["Accounts and sync"]}, "team": [{"role": "Developer", "name": "Page builder", "why": "Builds the page"}, {"role": "Reviewer", "name": "Fresh eyes", "why": "Checks it"}], "products": [{"id": "log", "name": "Workout log", "folder": "log"}], "tasks": [{"id": "t1", "title": "Build the page", "role": "Developer", "requires": ["code"], "product": "log", "goal": "A page to add a set and list sets, saved in localStorage.", "dependsOn": [], "deliverables": ["log/index.html"], "handoff": {"acceptance": ["A new set shows in the list", "The list survives a reload"]}}]}',
   "</orqestra-plan>",
 ].join("\n");
 export const COMPACT_PLAN_RULES = [
@@ -402,6 +402,9 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  "A plan that builds or changes something the user will see or use has a \"brief\": \"vision\" (one to three sentences: what the",
+  "finished product is and how it should feel), \"quality\" (3 to 8 concrete, checkable goals for the whole product that every",
+  "agent and reviewer works toward) and \"notAsked\" (features you considered but the user did not ask for; they are not built).",
   EXISTING_PRODUCT_RULE,
   TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",

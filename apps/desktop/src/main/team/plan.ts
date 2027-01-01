@@ -116,6 +116,34 @@ export interface Plan {
   contracts?: Contract[];
   // Set by the engine, never by a plan: the dependencies it added because a task names a file another task writes.
   addedDependencies?: AddedDependency[];
+  // The product brief every agent and reviewer works toward (the plan's author writes it once for the whole job).
+  brief?: PlanBrief;
+}
+
+// One vision and one quality bar for the whole job, so parts built by different agents and models fit together, and
+// what the plan chose not to build (features the user did not ask for), so no agent adds them on its own.
+export interface PlanBrief {
+  // What the finished product is and how it should feel to the person using it: one to three sentences.
+  vision: string;
+  // Concrete, checkable quality goals for the product as a whole (look, feel, behaviour), at most MAX_BRIEF_ITEMS.
+  quality: string[];
+  // Features that were considered and left out because the user did not ask for them.
+  notAsked: string[];
+}
+export const MAX_BRIEF_ITEMS = 8;
+
+// A brief the plan's author wrote, cleaned: text within limits, empty lists dropped. An unreadable brief is left out
+// rather than failing the plan (older plans and small changes have none).
+export function parseBrief(value: unknown): PlanBrief | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  const text = (x: unknown, max: number) => (typeof x === "string" && x.trim() ? x.replace(/\s+/g, " ").trim().slice(0, max) : null);
+  const items = (x: unknown) => (Array.isArray(x) ? x.map((i) => text(i, 300)).filter((i): i is string => Boolean(i)).slice(0, MAX_BRIEF_ITEMS) : []);
+  const vision = text(v.vision, 600);
+  const quality = items(v.quality);
+  const notAsked = items(v.notAsked);
+  if (!vision && !quality.length) return null;
+  return { vision: vision ?? "", quality, notAsked };
 }
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
@@ -362,7 +390,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
   const rules = list(v.rules, "The plan's rules", 400);
   const team = parseTeam(v.team);
   const contracts = parseContracts(v.contracts);
-  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}), ...(contracts.length ? { contracts } : {}) };
+  const brief = parseBrief(v.brief);
+  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}), ...(contracts.length ? { contracts } : {}), ...(brief ? { brief } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
   // A reference to what another task makes means waiting for that task: the dependency is added. When that
