@@ -12,7 +12,8 @@ describe('runEndMessage', () => {
   });
   it('never says Done for code whose published app still has to pass its checks', () => {
     const coded = run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })]);
-    expect(runEndMessage(coded, { published: true })).toEqual({ tone: 'implemented', text: 'Implementation complete. The work is written and reviewed. Not verified yet: the published app has not been checked with these files.' });
+    // What was not tested stays said: a published app is no test of these files (G12).
+    expect(runEndMessage(coded, { published: true })).toEqual({ tone: 'implemented', text: 'Implementation complete. The work is written and reviewed. Not tested: the project has no tests the app could run, so try it in the preview. Not verified yet: the published app has not been checked with these files.' });
     expect(runEndMessage(coded, { published: false }).tone).toBe('done');
     // A document changes nothing that is published.
     expect(runEndMessage(run('done', [task('a', 'done', { files: [{ path: 'notes/plan.md' }] })]), { published: true }).tone).toBe('done');
@@ -283,11 +284,40 @@ describe('the visual check on the run card', () => {
     expect(visualLine(looked({ state: 'approved', fixed: 2 }))).toBe("Looked at the finished product in the app's preview: 2 problems fixed, then approved.");
     expect(visualLine(looked({ state: 'approved' }))).toBe("Checked visually in the app's preview: approved.");
     expect(visualLine(looked({ state: 'reported', round: 2, problems: ['The score is cut off'] }))).toBe("Checked visually in the app's preview: 1 problem remains in “Plant shop” after the last round of fixes.");
-    expect(visualLine(looked({ state: 'skipped', note: 'no reviewer' }))).toBe('');
+  });
+  it('says when the product was not looked at, with the reason, and never says nothing (G10)', () => {
+    expect(visualLine(looked({ state: 'skipped', note: 'it is a Node app with a dev server, which runs only when you start it in the preview.' }))).toBe('Not checked visually: it is a Node app with a dev server, which runs only when you start it in the preview.');
+    expect(visualLine(looked({ state: 'skipped' }))).toBe('Not checked visually: no reason was given.');
+    const two = { visual: { shop: { name: 'Plant shop', state: 'skipped', note: 'no reviewer in the team can look at pictures' }, admin: { name: 'Admin', state: 'approved', fixed: 0, problems: [] } } };
+    expect(visualLine(two)).toBe("Checked visually in the app's preview: approved. Not checked visually: “Plant shop” (no reviewer in the team can look at pictures).");
+    expect(visualLine(looked({ state: 'fixing', problems: ['Cut off'] }))).toBe('The visual check found problems in “Plant shop” that were not fixed before the run ended.');
+    expect(visualLine(looked({ state: 'checking' }))).toBe('The visual check of “Plant shop” did not finish, so it was not approved.');
+    // A state this version does not know is never read as approved.
+    expect(visualLine(looked({ state: 'something-new' }))).toBe('The visual check of “Plant shop” did not finish, so it was not approved.');
+  });
+  it('names a product the run wrote that got no visual state at all', () => {
+    const r = { products: [{ id: 'shop', name: 'Plant shop', folder: 'shop' }, { id: 'docs', name: 'Docs', folder: 'docs' }], files: [{ path: 'shop/index.html' }], tasks: [] };
+    expect(visualLine(r)).toBe('Not checked visually: no visual check ran.');
+    expect(visualLine({ ...r, files: [{ path: 'shop/index.html' }, { path: 'docs/guide.md' }] })).toBe('Not checked visually: “Plant shop” (no visual check ran); “Docs” (no visual check ran).');
+    // A product whose folder the run did not touch is not part of this run.
+    expect(visualLine({ ...r, files: [] })).toBe('');
+    expect(visualLine(null)).toBe('');
   });
   it('adds it to the end message, and keeps the published app unverified', () => {
     const coded = { ...run('done', [task('a', 'done', { files: [{ path: 'shop/app.js' }] })]), visual: { shop: { name: 'Plant shop', state: 'approved', fixed: 1, problems: [] } } };
     expect(runEndMessage(coded).text).toContain("Looked at the finished product in the app's preview: 1 problem fixed, then approved.");
     expect(runEndMessage(coded, { published: true }).text).toContain('Not verified yet: the published app has not been checked with these files (the check above used the preview).');
+  });
+  it('says a refused or failed deploy instead of a check that will not come (G12)', () => {
+    const coded = run('done', [task('a', 'done', { files: [{ path: 'game/index.html' }] })]);
+    const refused = runEndMessage(coded, { published: { deploy: 'refused', reason: 'Nothing here says how to run it. Set the start command first.' } });
+    expect(refused.tone).toBe('implemented');
+    expect(refused.text).toBe('Implementation complete. The work is written and reviewed. Not tested: the project has no tests the app could run, so try it in the preview. Deploy refused: Nothing here says how to run it. Set the start command first. The hosted app does not have these files.');
+    expect(refused.text).not.toContain('Not verified yet');
+    expect(runEndMessage(coded, { published: { deploy: 'failed', reason: '' } }).text).toContain('Deploy failed: the server gave no reason. The hosted app is not verified with these files.');
+  });
+  it('keeps the untested line when new files are not connected yet', () => {
+    const r = run('done', [task('a', 'done', { files: [{ path: 'game/extra.js' }] })], { connection: { checked: true, unconnected: ['game/extra.js'] } });
+    expect(runEndMessage(r).text).toContain('Not tested: the project has no tests the app could run');
   });
 });

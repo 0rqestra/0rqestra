@@ -87,17 +87,36 @@ const CODE_FILE = /\.(m?[jt]sx?|cjs|html?|css|vue|svelte|py|rb|go|java|kt|cs|rs|
 const plainList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
 const checkedWhat = (run) => (run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed');
 // The finished product as the app looked at it in its preview (main/team/visual-check.ts): approved, with the problems
-// that were fixed first, or what remains after the last round of fixes. Empty when nothing was looked at.
+// that were fixed first, or what remains after the last round of fixes. A product that was not looked at says so, with
+// the reason the runner gave (skipped: no reviewer takes pictures, a Node app with a dev server, the preview could not
+// show it), so "Done" is never read as "someone looked at it" (G10). A product the run wrote files for that has no
+// visual state at all, a check that did not finish, and a state this version does not know are said too. Empty when
+// the run changed no product.
+const VISUAL_KNOWN = new Set(['approved', 'reported', 'skipped', 'fixing', 'checking']);
+const inFolder = (file, folder) => !folder || String(file).toLowerCase().startsWith(`${String(folder).toLowerCase()}/`);
+const reasonText = (note) => String(note || '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, 240) || 'no reason was given';
 export function visualLine(run) {
-  const looks = Object.values(run?.visual || {});
+  const visual = run?.visual && typeof run.visual === 'object' ? run.visual : {};
+  const looks = Object.values(visual).filter((v) => v && typeof v === 'object');
   const approved = looks.filter((v) => v.state === 'approved');
   const reported = looks.filter((v) => v.state === 'reported');
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const fixed = approved.reduce((n, v) => n + (v.fixed || 0), 0);
   const left = reported.reduce((n, v) => n + (v.problems?.length || 0), 0);
+  const named = (v) => `“${String(v.name || 'the product').slice(0, 60)}”`;
+  // Not looked at: skipped with its reason, and products the run wrote that never got a visual state.
+  const files = runFiles(run);
+  const unseen = (Array.isArray(run?.products) ? run.products : []).filter((p) => p && typeof p.id === 'string' && !visual[p.id] && files.some((f) => inFolder(f, p.folder)));
+  const notLooked = [...looks.filter((v) => v.state === 'skipped').map((v) => ({ name: v.name, why: reasonText(v.note) })), ...unseen.map((p) => ({ name: p.name, why: 'no visual check ran' }))];
+  const alone = notLooked.length === 1 && looks.length + unseen.length === 1;
+  const fixing = looks.filter((v) => v.state === 'fixing');
+  const unfinished = looks.filter((v) => v.state === 'checking' || !VISUAL_KNOWN.has(v.state));
   return [
     approved.length ? (fixed ? `Looked at the finished product in the app's preview: ${plural(fixed, 'problem')} fixed, then approved.` : "Checked visually in the app's preview: approved.") : '',
     reported.length ? `Checked visually in the app's preview: ${plural(left, 'problem')} remain${left === 1 ? 's' : ''} in ${listOf(reported.map((v) => v.name))} after the last round of fixes.` : '',
+    notLooked.length ? `Not checked visually: ${alone ? notLooked[0].why : notLooked.slice(0, 4).map((x) => `${named(x)} (${x.why})`).join('; ')}${notLooked.length > 4 ? `; and ${notLooked.length - 4} more` : ''}.` : '',
+    fixing.length ? `The visual check found problems in ${listOf(fixing.map((v) => v.name))} that were not fixed before the run ended.` : '',
+    unfinished.length ? `The visual check of ${listOf(unfinished.map((v) => v.name))} did not finish, so ${unfinished.length === 1 ? 'it was' : 'they were'} not approved.` : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -150,8 +169,20 @@ export function replanAnswered(messages, runMessageId) {
   return !reply.planning && !ROUND.test(String(reply.text || ''));
 }
 
+// The last sentence of a published project's end message: a deploy that was refused or failed says so, with the
+// server's reason; only a real deploy is "not verified yet" (its automatic check of these files is still to come).
+function publishedLine(published, looked) {
+  const deploy = published && typeof published === 'object' ? published.deploy : null;
+  const why = reasonText(published?.reason).replace(/^no reason was given$/, 'the server gave no reason');
+  if (deploy === 'refused') return `Deploy refused: ${why}. The hosted app does not have these files.`;
+  if (deploy === 'failed') return `Deploy failed: ${why}. The hosted app is not verified with these files.`;
+  return `Not verified yet: the published app has not been checked with these files${looked ? ' (the check above used the preview)' : ''}.`;
+}
+
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
 // published: the project's app is published and checked by the server, so finished code is not yet a product that works.
+// true: a version of it really runs (verified-delivery.mjs publishedOf); { deploy: 'refused' | 'failed', reason }: the
+// latest deploy did not happen or failed, which the card says instead of promising a check that will not come (G12).
 export function runEndMessage(run, { rest = null, published = false } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -193,7 +224,8 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
     if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), buildLine, testLine || untested, looked].filter(Boolean).join(' ') };
     if (published && runFiles(run).some((f) => CODE_FILE.test(f))) {
       const lead = total > 1 ? `Implementation complete. All ${total} parts are ${checkedWhat(run)}.` : `Implementation complete. The work is ${checkedWhat(run)}.`;
-      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine, looked, `Not verified yet: the published app has not been checked with these files${looked ? ' (the check above used the preview)' : ''}.`].filter(Boolean).join(' ') };
+      // What was not tested stays said here too: a published app is no test of these files.
+      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine || untested, looked, publishedLine(published, looked)].filter(Boolean).join(' ') };
     }
     return { tone: 'done', text: [doneLine(total, run), fixedLine(done), buildLine, testLine || untested, looked].filter(Boolean).join(' ') };
   }
@@ -205,7 +237,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
     if (mark === 'sent' || mark === 'decision') return { tone: 'working', text: `${lead} I am planning another round to connect ${it}.` };
     const stoppedWhy = mark && typeof mark === 'object' ? mark.stopped : null;
     const next = stoppedWhy === 'replans' ? `I planned two more rounds without connecting ${it}, so I stopped here. Tell me where ${it} should be used, or ask me to try again.` : stoppedWhy === 'budget' ? REASON_HELP.limit : `Ask me to connect ${it}.`;
-    return { tone: 'unverified', text: [lead, testLine, next].filter(Boolean).join(' ') };
+    return { tone: 'unverified', text: [lead, testLine || untested, next].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {
@@ -233,7 +265,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
     lines.push(`Not done: ${open.slice(0, 4).map((t) => (orqestraRefusal(t) || orqestraFailure(t) ? `“${String(t.title).slice(0, 80)}”` : `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`)).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
   }
   if (buildLine) lines.push(buildLine);
-  if (testLine) lines.push(testLine);
+  if (testLine || untested) lines.push(testLine || untested);
   const facts = lines.length;
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
@@ -255,7 +287,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   if (!open.length) return { tone, text: lines.join(' ') };
   // The same facts for the card, laid out: one lead line, a row per part, and what to do (TeamRun.jsx RunEnd).
   const action = lines.slice(facts).join(' ');
-  const checks = [buildLine, testLine].filter(Boolean);
+  const checks = [buildLine, testLine || untested].filter(Boolean);
   return { tone, text: lines.join(' '), view: endView(tasks, { done: done.length + unverified.length, total, checks, action }) };
 }
 
