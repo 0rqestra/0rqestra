@@ -56,30 +56,28 @@ describe("cleaning up the copy", () => {
   const realRemove = fs.rmSync;
   const suite = { kind: "node" as const, root: "", files: ["package.json"] };
   let workspace: string;
-  let copy: string | null;
   let calls: string[][];
 
   beforeEach(() => {
     workspace = fs.mkdtempSync(path.join(os.tmpdir(), "orq-cleanup-"));
     fs.writeFileSync(path.join(workspace, "package.json"), "{}");
-    copy = null;
     calls = [];
   });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    for (const dir of [workspace, copy]) if (dir) realRemove(dir, { recursive: true, force: true });
-  });
-
   const after = (args: string[], flag: string) => args[args.indexOf(flag) + 1] ?? "";
   const stepOf = (args: string[]) => after(args, "--name").split("-").pop();
   const copyOf = (args: string[]) => after(args, "-v").replace(/:\/work$/, "");
+  // Every copy the containers were given, so a failed assertion leaves none behind.
+  const copies = () => [...new Set(calls.map(copyOf))].filter(Boolean);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    for (const dir of [workspace, ...copies()]) realRemove(dir, { recursive: true, force: true });
+  });
   // A Docker whose containers all succeed; `onCleanup` is what the cleanup container does.
   const docker = (onCleanup: () => void = () => undefined, testCode = 0): TestDocker => ({
     available: () => true,
     async run(args) {
       calls.push(args);
       const step = stepOf(args);
-      copy = copyOf(args);
       if (step === "cleanup") onCleanup();
       return { code: step === "test" ? testCode : 0, out: "" };
     },
@@ -94,7 +92,7 @@ describe("cleaning up the copy", () => {
   it("starts no extra container when the copy can be deleted", async () => {
     expect((await runTests(docker(), workspace, [suite])).state).toBe("passed");
     expect(steps()).toEqual(["install", "test"]);
-    expect(fs.existsSync(copy!)).toBe(false);
+    expect(copies().map((c) => fs.existsSync(c))).toEqual([false]);
   });
 
   it("has a locked container open files this computer's user may not delete, then deletes the copy", async () => {
@@ -103,16 +101,14 @@ describe("cleaning up the copy", () => {
     const r = await runTests(docker(() => { refused = false; }), workspace, [suite]);
     expect(r.state).toBe("passed");
     expect(steps()).toEqual(["install", "test", "cleanup"]);
-    expect(fs.existsSync(copy!)).toBe(false);
+    expect(copies().map((c) => fs.existsSync(c))).toEqual([false]);
   });
 
   it("keeps the tests' result when the copy cannot be deleted at all", async () => {
     refuseWhile(() => true);
     expect((await runTests(docker(), workspace, [suite])).state).toBe("passed");
-    const first = copy!;
     expect((await runTests(docker(() => { throw new Error("Docker stopped"); }, 1), workspace, [suite])).state).toBe("failed");
-    // afterEach removes the second copy.
-    realRemove(first, { recursive: true, force: true });
+    expect(copies()).toHaveLength(2);
   });
 
   it("gives the cleanup container no network, no root and only the copy", () => {
