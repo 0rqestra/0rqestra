@@ -160,7 +160,9 @@ export function textOnlyFlags(featuresList: string): string[] {
 export class CodexAdapter implements ProviderAdapter {
   readonly id = "codex" as const;
   // A team agent on Codex can work with tools in its own copy of the project (team/tool-workspace.ts), in Codex's own
-  // workspace-write sandbox without network, as Work directly does.
+  // workspace-write sandbox. It gets network there (and only there) so it can install the libraries the product uses from
+  // the package registry, as Claude Code can (Philip's decision, Fas 1); its environment still has no credentials
+  // (teamToolEnv) and the GitHub rules are unchanged. Work directly keeps no network.
   readonly runsTools = true;
   // Step 2: the fixed part as the thread's developer instructions (sent once per thread), and one kept thread per
   // session id (thread/start with ephemeral false, then thread/resume), deleted with thread/delete when the run ends.
@@ -420,8 +422,10 @@ export class CodexAdapter implements ProviderAdapter {
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
         threadId,
         // Working directly with commands: Codex may write in the project folder and its .git (to commit), without
-        // network: it never pushes, Orqestra publishes through its GitHub step (github/agent-guard.ts).
-        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
+        // network: it never pushes, Orqestra publishes through its GitHub step (github/agent-guard.ts). A team agent with
+        // tools (teamToolRun: its own copy of the project, no credentials in its environment) gets network to install
+        // packages; it still has no sign-in to push with.
+        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: teamToolRun(request), excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
         input: codexInput(teamToolRun(request) ? request.text : request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, false) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;

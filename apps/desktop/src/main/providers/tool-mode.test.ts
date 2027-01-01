@@ -63,14 +63,20 @@ describe("a team agent with tools", () => {
     expect(log.apiKeyReached).toBe(false);
   });
 
-  it("runs Codex in its copy in the workspace-write sandbox without network, with the clean environment", async () => {
+  it("runs Codex in its copy in the workspace-write sandbox with network for packages, with the clean environment", async () => {
     const events = await collect(new CodexAdapter({ find: () => node, prefixArgs: [path.join(fixtures, "fake-codex-chat.mjs")], env: env() }).chat(tool({ provider: "codex" })));
     expect(events.at(-1)).toMatchObject({ type: "completed" });
     const log = readLog();
     expect(log.thread).toMatchObject({ cwd: copy, sandbox: "workspace-write", approvalPolicy: "never" });
-    expect(log.turn.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: false, writableRoots: [copy, path.join(copy, ".git")] });
+    expect(log.turn.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: true, writableRoots: [copy, path.join(copy, ".git")] });
     expect(JSON.stringify(log.turn.input)).toContain("TEAM PROMPT: build the page");
     expect(log.envSeen).toMatchObject({ GH_TOKEN: false, STRIPE_SECRET_KEY: false, DATABASE_URL: false, credentialHelper: "" });
+  });
+
+  it("keeps Codex's Work directly without network", async () => {
+    await collect(new CodexAdapter({ find: () => node, prefixArgs: [path.join(fixtures, "fake-codex-chat.mjs")], env: env() }).chat(tool({ provider: "codex", raw: false })));
+    const log = readLog();
+    expect(log.turn.sandboxPolicy).toMatchObject({ type: "workspaceWrite", networkAccess: false });
   });
 
   it("leaves Work directly as it was: its own prompt and environment", async () => {
