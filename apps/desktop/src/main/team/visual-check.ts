@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { capabilitiesOf, qualified, type Qualified } from "./assignment";
 import { fileVersions, listFiles } from "./workspace";
 import type { Plan, PlanBrief, PlanProduct, PlanTask } from "./plan";
-import type { PromptParts } from "./prompts";
+import { requestText, rubricText, type PromptParts } from "./prompts";
 import type { Attachment as Picture } from "../attachments";
 
 // Improvement rounds per product: the findings of a look go back at most this often.
@@ -118,6 +118,7 @@ export function briefText(brief: PlanBrief | undefined): string {
   if (!brief) return "The plan has no product brief: judge against the goal and what a careful person would expect of a first version.";
   return [
     ...(brief.vision ? [`Vision: ${brief.vision}`] : []),
+    ...(brief.ambition ? [`Ambition in the person's own words: ${brief.ambition.words.map((w) => `"${w}"`).join("; ")}. The level to reach: ${brief.ambition.level}.`] : []),
     ...(brief.quality.length ? [`Quality bar:\n${list(brief.quality)}`] : []),
     ...(brief.notAsked.length ? [`Not asked for (do not ask for these; their absence is not a problem):\n${list(brief.notAsked)}`] : []),
   ].join("\n");
@@ -126,7 +127,7 @@ export function briefText(brief: PlanBrief | undefined): string {
 // The request to the reviewer that looks at the pictures. The answer uses the ordinary review form (prompts.ts
 // parseReview), so an approval and findings are read the same way as every other review.
 export function visualReviewParts(input: {
-  plan: Pick<Plan, "goal" | "brief">;
+  plan: Pick<Plan, "goal" | "brief" | "request">;
   target: VisualTarget;
   shots: { name: string }[];
   consoleErrors: string[];
@@ -151,9 +152,19 @@ export function visualReviewParts(input: {
     "are not yours to guess. End with exactly:",
     '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>',
     '(or {"approved": false, "problems": ["...", "..."]} with at most 8 problems).',
-  ].join("\n");
+  ];
+  // The person asked for more than a first version (plan.ts PlanAmbition): how it looks against their own words is scored,
+  // and falling short of them is a finding, not taste. Without an ambition the bar above stays as it was.
+  const rubric = rubricText(plan.brief, "each quality item of the brief and each quote of the person's ambition that the pictures can show");
+  if (rubric) {
+    const at = stable.findIndex((line) => line.startsWith("features the goal does not ask for"));
+    if (at >= 0 && stable[at + 1]?.startsWith("product that is good enough for a first version.")) stable.splice(at, 2, "features the goal does not ask for or the brief lists as not asked for, and do not list matters of taste other than",
+      "the ambition the rubric below scores. Problems the pictures cannot show (how a control reacts to a click)");
+    stable.push(rubric);
+  }
   const text = [
     `The person's goal: ${plan.goal}`,
+    ...(plan.request ? [requestText(plan.request)!] : []),
     `Product brief:\n${briefText(plan.brief)}`,
     `The product: ${target.name} (${target.kind === "document" ? `the document ${target.entry}, shown as a page` : `the web page ${target.entry}`}).`,
     `The pictures, in order:\n${list(shots.map((s, i) => `Picture ${i + 1}: ${specs.get(s.name.replace(/\.(jpe?g|png)$/i, ""))?.what ?? s.name}`))}`,
@@ -162,7 +173,7 @@ export function visualReviewParts(input: {
     ...(round > 0 && earlier.length ? [`This is look ${round + 1}: the team changed the product after these earlier findings. Check that each is fixed:\n${list(earlier)}`] : []),
     "Give your review now, in the form above.",
   ];
-  return { stable, text: text.join("\n\n") };
+  return { stable: stable.join("\n"), text: text.join("\n\n") };
 }
 
 // What the authors are told: the findings with where they came from, so the fix is aimed at what the person will see.

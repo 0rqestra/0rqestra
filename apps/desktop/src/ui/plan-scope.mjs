@@ -17,6 +17,19 @@ export function requestWords(messages, msgId) {
   return before(messages, msgId).filter((m) => m?.kind === 'user' && !m.auto && typeof m.text === 'string').map((m) => m.text).join('\n');
 }
 
+// G9: the person's own messages that led to the plan in message msgId, sent with the start (Plan.request), so every
+// agent and reviewer reads their words. The messages since the chat's last team run (the earlier ones were another
+// piece of work), else the last one they wrote; the app's automatic messages are not their words. At most max
+// characters, the newest kept (main caps it again, plan.ts parseRequest).
+export function planRequest(messages, msgId, max = 8000) {
+  const list = before(messages, msgId);
+  const lastRun = list.findLastIndex((m) => m?.kind === 'team');
+  const own = (m) => m?.kind === 'user' && !m.auto && typeof m.text === 'string' && m.text.trim();
+  const since = list.slice(lastRun + 1).filter(own);
+  const words = (since.length ? since : list.filter(own).slice(-1)).map((m) => m.text.trim()).join('\n\n');
+  return words.length > max ? words.slice(words.length - max) : words;
+}
+
 // What the project already has from earlier runs in this chat (task titles and files), so changing it is not new scope.
 export function builtBefore(messages, msgId) {
   return before(messages, msgId).filter((m) => m?.kind === 'team' && m.run).flatMap((m) => (m.run.tasks || []).flatMap((t) => [

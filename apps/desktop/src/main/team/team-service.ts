@@ -25,7 +25,7 @@ type Prepared = { earlier?: EarlierWork[]; mode?: ModeChoice; playbook?: Manager
 // Agents working side by side, as the person set it (the Manager is one more); null: the engine decides.
 const agentsAtOnce = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v > 0 ? Math.min(v, 9) : null);
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
-import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
+import { directPlan, groundAmbition, missingProjectFiles, parsePlan, parseRequest, TEAM_ROLES, type Plan } from "./plan";
 import { budgetSettings, RequestBudget, type BudgetSettings } from "./request-budget";
 import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type RunSettings, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
@@ -274,6 +274,13 @@ export class TeamService {
     const written = new Set(plan.tasks.flatMap((t) => t.deliverables.map((d) => d.toLowerCase())));
     const earlier = (previous?.run.unfinished() ?? []).filter((w) => earlierFiles(w).some((f) => written.has(f.toLowerCase())));
     if (earlier.length && !plan.brief && previous?.plan.brief) plan.brief = previous.plan.brief;
+    // G9: the person's own messages that led to this plan (the window sends them), for every worker and reviewer; a
+    // continuation without them keeps the request of the work it continues. Ambition they did not express is dropped.
+    const request = parseRequest(v.request) ?? (earlier.length ? previous?.plan.request ?? null : null);
+    if (request) plan.request = request;
+    const grounded = groundAmbition(plan.brief, request);
+    if (grounded) plan.brief = grounded;
+    else delete plan.brief;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if (!forPreview && [...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
@@ -820,7 +827,7 @@ export class TeamService {
       planner!.effort = planningEffort(efforts, planningEffortFloor(assessTask({ surface: "team", text: v.brief, discovery: true })), null);
     }
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()), parseRequest(v.request));
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });

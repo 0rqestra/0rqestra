@@ -1,6 +1,6 @@
 import { COMPACT_PLAN_FORMAT, COMPACT_PLAN_RULES, teamSection } from "../providers/history";
 import type { TeamMember } from "../providers/types";
-import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from "./prompts";
+import { instructionsText, joinPrompt, requestText, type AgentRef, type PromptParts } from "./prompts";
 
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
@@ -39,13 +39,14 @@ export const SPEC_FIRST_RULE = [
   "receives it and must follow it exactly.",
 ].join(" ");
 
-export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): string {
-  return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft));
+export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null): string {
+  return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft, request));
 }
 
 // In two parts for the provider's prompt cache (prompts.ts PromptParts): the Planner's fixed rules and plan format first,
 // then this request's brief, files and team.
-export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): PromptParts {
+// request: the person's own messages (plan.ts parseRequest), so the brief's "ambition" quotes them, not the Manager's retelling.
+export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null): PromptParts {
   const stable = [
     "You are the Planner in a team of AI agents led by a Manager in the app Orqestra.",
     ...instructionsText(planner),
@@ -63,6 +64,7 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
   const text = [
     `Your name in the team: ${planner.name}.`,
     `The Manager's brief:\n${brief}`,
+    ...(request ? [`${requestText(request)}\nQuote the brief's "ambition" from these words only; with no words about quality or ambition, the brief has none.`] : []),
     existing.length ? `Files already in the project folder: ${existing.join(", ")}` : "The project folder is empty.",
     teamSection(team),
     ...(usageLeft ? [`How much each subscription has left right now: ${usageLeft}. The person wants all of them used evenly so none runs out: when two agents suit a task about equally well, give it to the one whose tool has more left, and give little to a tool with under 25% left.`] : []),

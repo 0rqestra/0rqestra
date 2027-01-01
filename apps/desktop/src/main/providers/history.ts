@@ -236,6 +236,7 @@ const HANDOFF = [
   "<orqestra-plan-request>",
   '{"brief": "What to build and for whom, the requirements, and every decision made with the user so far."}',
   "</orqestra-plan-request>",
+  "Quote the user's own words about quality and ambition in the brief exactly as they wrote them; do not add ambition they did not express.",
   "The user reads the Planner's plan and starts it; nothing runs before that. Never put a question and a brief in the same reply.",
 ].join("\n");
 
@@ -407,6 +408,15 @@ const STRICT_CORE = [
 ].join("\n");
 const STRICT_QUESTIONS = "Ask a question only when you truly cannot go on without the answer (an ambiguity that would make you build the wrong thing, or a choice that cannot be undone); decide details yourself with sensible defaults and say which. Never ask in reply to a greeting. At most two questions. Put them last, exactly as <orqestra-question>{\"questions\": [{\"question\": \"...\", \"options\": [{\"label\": \"...\", \"description\": \"...\"}], \"recommended\": 0}]}</orqestra-question> (2 to 4 options each). Never a question and a plan in one reply.";
 const STRICT_DETAIL = `If a decision needs a task's details that the project status leaves out (its decisions, findings, open questions or blocker), answer exactly ${DETAIL_OPEN}2.t1</orqestra-detail> with up to 3 task numbers from the status, and nothing else; the app answers from the team's results.`;
+// G9: the person's ambition ("really beautiful", "realistic") reaches every agent and reviewer in their own words, and the
+// reviews score the work against it (team/prompts.ts rubricText). Only what they said: a plain request gets a plain bar.
+export const AMBITION_PLAN_RULE = [
+  "When the user's own words ask for a level of quality (such as \"really beautiful\", \"advanced\", \"realistic\", \"like a",
+  "real game\"), the brief also has \"ambition\": {\"words\": [those words, quoted exactly as the user wrote them, in their",
+  "language, at most 8], \"level\": the level they point at in plain words, such as \"comparable to a polished commercial",
+  "product of its kind\"}. Never invent ambition the user did not express: a plain request has no \"ambition\", and its",
+  "quality goals stay plain. Keep the user's ambition words in the quality goals too, so each one can be checked.",
+].join(" ");
 export const COMPACT_PLAN_FORMAT = [
   "<orqestra-plan>",
   '{"goal": "A workout log", "brief": {"vision": "A calm, fast log you can fill in between sets on a phone.", "quality": ["Adding a set takes one tap and the list updates at once", "Readable and usable at phone width", "Consistent spacing and one accent colour"], "notAsked": ["Accounts and sync"]}, "team": [{"role": "Developer", "name": "Page builder", "why": "Builds the page"}, {"role": "Reviewer", "name": "Fresh eyes", "why": "Checks it"}], "products": [{"id": "log", "name": "Workout log", "folder": "log"}], "tasks": [{"id": "t1", "title": "Build the page", "role": "Developer", "requires": ["code"], "product": "log", "goal": "A page to add a set and list sets, saved in localStorage.", "dependsOn": [], "deliverables": ["log/index.html"], "handoff": {"acceptance": ["A new set shows in the list", "The list survives a reload"]}}]}',
@@ -423,6 +433,7 @@ export const COMPACT_PLAN_RULES = [
   "A plan that builds or changes something the user will see or use has a \"brief\": \"vision\" (one to three sentences: what the",
   "finished product is and how it should feel), \"quality\" (3 to 8 concrete, checkable goals for the whole product that every",
   "agent and reviewer works toward) and \"notAsked\" (features you considered but the user did not ask for; they are not built).",
+  AMBITION_PLAN_RULE,
   SCOPE_PLAN_RULE,
   EXISTING_PRODUCT_RULE,
   TASK_SIZE_RULE,
