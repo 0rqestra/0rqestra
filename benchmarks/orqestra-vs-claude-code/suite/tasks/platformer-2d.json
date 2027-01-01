@@ -1,0 +1,15 @@
+{
+  "id": "platformer-2d",
+  "title": "2D platformer",
+  "kind": "game",
+  "programmes": ["full"],
+  "prompt": "Bygg ett 2D-plattformsspel med en spelbar figur som kan springa och hoppa, minst tre banor med ökande svårighet, fiender, samlarföremål, poäng och en startmeny.",
+  "requirements": [
+    { "id": "character", "text": "en spelbar figur som kan springa och hoppa (a playable character that runs and jumps)" },
+    { "id": "levels", "text": "minst tre banor med ökande svårighet (at least three levels of rising difficulty)" },
+    { "id": "enemies", "text": "fiender (enemies)" },
+    { "id": "collectibles", "text": "samlarföremål (collectibles)" },
+    { "id": "score", "text": "poäng (a score)" },
+    { "id": "menu", "text": "en startmeny (a start menu)" }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "change-medium",
+  "title": "Change in an existing repository (the medium task)",
+  "kind": "change",
+  "programmes": ["full"],
+  "promptFile": "../../task-medium/SPEC.md",
+  "starter": "../../starter",
+  "legacyGrader": "medium",
+  "requirements": [
+    { "id": "filters", "text": "filters All, Active and Done in the API and on the page" },
+    { "id": "kept", "text": "the filter is kept after a reload" },
+    { "id": "clear", "text": "a button that clears the ticked-off items" },
+    { "id": "regressions", "text": "the rest of the app still works" }
+  ]
+}

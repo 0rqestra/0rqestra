@@ -1,0 +1,18 @@
+{
+  "id": "long-document",
+  "title": "Long document",
+  "kind": "document",
+  "programmes": ["full"],
+  "prompt": "Skriv en genomarbetad rapport på svenska, minst 4000 ord, om hur en mellanstor svensk kommun kan införa AI-stöd i äldreomsorgen: nuläge, möjligheter, risker, juridik (GDPR och AI-förordningen), en införandeplan i tre steg, kostnadsuppskattning och en sammanfattning för beslutsfattare. Spara den som en Markdown-fil.",
+  "requirements": [
+    { "id": "length", "text": "minst 4000 ord (at least 4000 words)" },
+    { "id": "current", "text": "nuläge (the current situation)" },
+    { "id": "opportunities", "text": "möjligheter (opportunities)" },
+    { "id": "risks", "text": "risker (risks)" },
+    { "id": "law", "text": "juridik: GDPR och AI-förordningen (law: GDPR and the AI Act)" },
+    { "id": "plan", "text": "en införandeplan i tre steg (a three-step rollout plan)" },
+    { "id": "costs", "text": "kostnadsuppskattning (a cost estimate)" },
+    { "id": "summary", "text": "en sammanfattning för beslutsfattare (an executive summary)" },
+    { "id": "markdown", "text": "sparad som en Markdown-fil (saved as a Markdown file)" }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "marketing-site",
+  "title": "Marketing site",
+  "kind": "site",
+  "programmes": ["full"],
+  "prompt": "Bygg en professionell marknadsföringssajt för en svensk app för cykelpendlare: en startsida med hero, funktioner, prisplaner, kundomdömen, vanliga frågor och ett kontaktformulär med validering. Den ska fungera bra på mobil.",
+  "requirements": [
+    { "id": "hero", "text": "en startsida med hero (a landing page with a hero section)" },
+    { "id": "features", "text": "funktioner (features)" },
+    { "id": "pricing", "text": "prisplaner (pricing plans)" },
+    { "id": "testimonials", "text": "kundomdömen (testimonials)" },
+    { "id": "faq", "text": "vanliga frågor (an FAQ)" },
+    { "id": "contact", "text": "ett kontaktformulär med validering (a contact form with validation)" },
+    { "id": "mobile", "text": "fungera bra på mobil (works well on mobile)" },
+    { "id": "professional", "text": "professionell (professional look)" }
+  ]
+}

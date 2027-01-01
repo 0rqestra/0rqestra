@@ -1,0 +1,30 @@
+{
+  "$comment": "The product suite's settings (run-suite.mjs). Frozen with the tasks: change them only between rounds, never on real results. Arms are data: an Orqestra arm's settings go to bench.ts as they are (BenchArmSettings).",
+  "baselineRef": "669733b4",
+  "baselineNote": "The Philip branch before the Fas 0/1 changes (docs/ai-arkitektur-rotorsaker.md). Run the old architecture with --app-ref 669733b4.",
+  "timeCapMin": 60,
+  "tokenCap": 20000000,
+  "preamble": "",
+  "arms": {
+    "orq-team": { "kind": "orqestra", "label": "Orqestra, as shipped (from the Manager)", "entry": "manager", "tools": ["claude", "codex"], "settings": { "startTeam": "manager-only", "mode": "auto" } },
+    "orq-lead": { "kind": "orqestra", "label": "Orqestra, lead builder with tools", "entry": "manager", "tools": ["claude", "codex"], "settings": { "startTeam": "manager-only", "mode": "solo", "run": { "agentTools": true } } },
+    "claude": { "kind": "claude", "label": "Claude Code alone", "model": "claude-opus-5-5", "effort": "high", "costCapUsd": 40 },
+    "codex": { "kind": "codex", "label": "Codex alone", "model": "gpt-6.3-astra", "effort": "high" }
+  },
+  "programmes": {
+    "small": { "tasks": ["racing-3d"], "arms": ["orq-team", "orq-lead", "claude", "codex"], "runs": 3 },
+    "full": { "tasks": ["racing-3d", "platformer-2d", "saas-dashboard", "marketing-site", "library-api-cli", "data-viz", "change-medium", "long-document"], "arms": ["orq-team", "orq-lead", "claude", "codex"], "runs": 5 }
+  },
+  "judges": {
+    "claude": { "kind": "claude", "model": "claude-opus-5-5" },
+    "gpt": { "kind": "codex", "model": "gpt-6.3-astra" }
+  },
+  "probe": {
+    "viewport": { "width": 1280, "height": 720 },
+    "loadWaitMs": 1500,
+    "screenshotsAtMs": [1000, 4000, 8000],
+    "frames": { "count": 6, "everyMs": 250 },
+    "holdKeyMs": 1200
+  },
+  "success": { "minLowerBound": 0.5, "maxCostRatio": 1.2, "minComparisons": 6 }
+}

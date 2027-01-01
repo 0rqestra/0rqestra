@@ -1,0 +1,15 @@
+{
+  "id": "data-viz",
+  "title": "Data visualisation tool",
+  "kind": "data-viz",
+  "programmes": ["full"],
+  "prompt": "Bygg ett verktyg där man kan ladda upp en CSV-fil och utforska den: välja kolumner, filtrera, och se data som linjediagram, stapeldiagram och spridningsdiagram med verktygstips. Lägg med en exempelfil så att det går att prova direkt.",
+  "requirements": [
+    { "id": "upload", "text": "ladda upp en CSV-fil (upload a CSV file)" },
+    { "id": "columns", "text": "välja kolumner (choose columns)" },
+    { "id": "filter", "text": "filtrera (filter)" },
+    { "id": "charts", "text": "linjediagram, stapeldiagram och spridningsdiagram (line, bar and scatter charts)" },
+    { "id": "tooltips", "text": "verktygstips (tooltips)" },
+    { "id": "sample", "text": "en exempelfil så att det går att prova direkt (a sample file to try at once)" }
+  ]
+}
