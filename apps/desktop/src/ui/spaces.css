@@ -1,15 +1,29 @@
 /* Chat tabs and the project's Activity Center. */
 .chat-tabs{flex:none;display:flex;align-items:center;gap:8px;padding:6px 10px 0;border-bottom:1px solid var(--shell-line);min-width:0}
-.chat-tabs-list{display:flex;flex:1;min-width:0;overflow-x:auto;gap:2px;scrollbar-width:none}
-.chat-tab{display:flex;align-items:center;flex:none;max-width:200px;border:1px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;color:var(--shell-text);opacity:.7}
-.chat-tab.is-current{border-color:var(--shell-line);opacity:1;background:light-dark(#f7f7f7,#383838)}
-.chat-tabs button{background:none;border:0;color:inherit;font-size:12px;cursor:pointer}
-.chat-tab-open{display:flex;align-items:center;gap:5px;min-width:0;padding:7px 4px 7px 10px}
+.chat-tabs-list{display:flex;align-items:center;flex:1;min-width:0;overflow-x:auto;gap:4px;padding-bottom:6px;scrollbar-width:none}
+.chat-tab{position:relative;display:flex;align-items:center;flex:none;max-width:220px;height:30px;border-radius:9px;color:var(--shell-muted,var(--shell-text));transition:background .12s,color .12s}
+.chat-tab:hover,.chat-tab.has-menu{background:var(--shell-hover,light-dark(#f0f0f0,#2c2c2c));color:var(--shell-text)}
+.chat-tab.is-current{background:light-dark(#f1eefc,#2a2636);color:var(--shell-text)}
+.chat-tab.is-current::after{content:"";position:absolute;left:10px;right:10px;bottom:-7px;height:2px;border-radius:2px;background:light-dark(#7c3aed,#a78bfa)}
+.chat-tabs button{background:none;border:0;color:inherit;font-size:12.5px;cursor:pointer}
+.chat-tabs .chat-tab-open{display:flex;align-items:center;gap:6px;min-width:0;height:100%;padding:0 6px 0 11px;border-radius:9px;font-weight:500}
+.chat-tab:not(:has(.chat-tab-close)) .chat-tab-open{padding-right:11px}
+.chat-tabs .chat-tab-open:focus-visible,.chat-tabs .chat-tab-close:focus-visible,.chat-tabs .chat-tab-new:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:-2px}
 .chat-tab-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-tab-name{width:130px;margin:3px 4px;font-size:12px}
-.chat-tabs .chat-tab-close{padding:4px 7px;opacity:.6}
-.chat-tabs .chat-tab-new{padding:5px 10px;font-size:15px}
-.chat-tabs .chat-tabs-activity{flex:none;display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;margin-bottom:4px;border:1px solid var(--shell-line);border-radius:13px}
+.chat-tabs .chat-tab-name:focus-visible{outline:none;box-shadow:0 0 0 3px light-dark(#7c3aed26,#a78bfa26)}
+.chat-tab-name{width:150px;height:24px;margin:0 3px;padding:0 8px;border:1px solid light-dark(#7c3aed,#a78bfa);border-radius:7px;background:light-dark(#fff,#1c1c1c);color:var(--shell-text);font:inherit;font-size:12.5px;outline:none}
+.chat-tabs .chat-tab-close{display:grid;place-items:center;width:20px;height:20px;margin-right:5px;padding:0;border-radius:6px;font-size:14px;line-height:1;opacity:0;transition:opacity .12s,background .12s}
+.chat-tab:hover .chat-tab-close,.chat-tab.is-current .chat-tab-close,.chat-tab-close:focus-visible{opacity:.6}
+.chat-tabs .chat-tab-close:hover{opacity:1;background:light-dark(#0000000f,#ffffff14)}
+.chat-tabs .chat-tab-new{display:grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border-radius:8px;font-size:16px;line-height:1;color:var(--shell-muted,var(--shell-text))}
+.chat-tabs .chat-tab-new:hover{background:var(--shell-hover,light-dark(#f0f0f0,#2c2c2c));color:var(--shell-text)}
+.chat-tab-menu{position:fixed;z-index:1000;display:flex;flex-direction:column;padding:5px;border:1px solid var(--shell-line);border-radius:12px;background:light-dark(#fff,#242424);box-shadow:0 14px 40px #0004,0 2px 6px #0002;animation:chat-tab-menu-in .12s ease-out}
+.chat-tab-menu>button{white-space:nowrap;display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:7px 10px;border:0;border-radius:8px;background:none;color:var(--shell-text);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.chat-tab-menu>button small{font-size:11px;opacity:.55;white-space:nowrap}
+.chat-tab-menu>button:hover,.chat-tab-menu>button:focus-visible{background:var(--shell-hover,light-dark(#f0f0f0,#333));outline:none}
+@keyframes chat-tab-menu-in{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.chat-tab-menu{animation:none}.chat-tab,.chat-tab-close{transition:none}}
+.chat-tabs .chat-tabs-activity{flex:none;display:flex;align-items:center;gap:6px;height:26px;padding:0 10px;margin-bottom:6px;border:1px solid var(--shell-line);border-radius:13px}
 .attention-badge{min-width:16px;line-height:16px;border-radius:8px;text-align:center;font-size:10px;font-weight:600;background:light-dark(#b45309,#f59e0b);color:light-dark(#ffffff,#1f1f1f)}
 .status-mark{flex:none;font-size:11px;font-weight:700;line-height:1}
 .status-mark.is-running{color:light-dark(#2563eb,#60a5fa)}
