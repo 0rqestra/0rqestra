@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addedFiles, creditsStopped, fixedAfterReview, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, unfinishedFiles } from './calm-run.mjs';
+import { addedFiles, creditsStopped, fixedAfterReview, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, unfinishedFiles, visualLine } from './calm-run.mjs';
+import { applyTeamEvent, newTeamRun } from './live-chat.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -268,5 +269,25 @@ describe('runEndMessage view', () => {
 
   it('has no view when nothing is open', () => {
     expect(runEndMessage(run('done', [task('a', 'done')])).view).toBeUndefined();
+  });
+});
+
+describe('the visual check on the run card', () => {
+  const plan = { goal: 'Shop', tasks: [{ id: 'a', title: 'Page', role: 'Developer', deliverables: ['shop/index.html'], dependsOn: [] }] };
+  const looked = (...events) => events.reduce((r, e) => applyTeamEvent(r, { type: 'visual', productId: 'shop', name: 'Plant shop', round: 0, fixed: 0, problems: [], ...e }, 0), newTeamRun('run-1', plan, 0));
+  it('keeps the latest look per product', () => {
+    const r = looked({ state: 'checking' }, { state: 'fixing', round: 1, fixed: 2, problems: ['Cut off'] }, { state: 'approved', round: 1, fixed: 2 });
+    expect(r.visual.shop).toMatchObject({ name: 'Plant shop', state: 'approved', fixed: 2 });
+  });
+  it('says the finished product was looked at, and what was fixed or remains', () => {
+    expect(visualLine(looked({ state: 'approved', fixed: 2 }))).toBe("Looked at the finished product in the app's preview: 2 problems fixed, then approved.");
+    expect(visualLine(looked({ state: 'approved' }))).toBe("Checked visually in the app's preview: approved.");
+    expect(visualLine(looked({ state: 'reported', round: 2, problems: ['The score is cut off'] }))).toBe("Checked visually in the app's preview: 1 problem remains in “Plant shop” after the last round of fixes.");
+    expect(visualLine(looked({ state: 'skipped', note: 'no reviewer' }))).toBe('');
+  });
+  it('adds it to the end message, and keeps the published app unverified', () => {
+    const coded = { ...run('done', [task('a', 'done', { files: [{ path: 'shop/app.js' }] })]), visual: { shop: { name: 'Plant shop', state: 'approved', fixed: 1, problems: [] } } };
+    expect(runEndMessage(coded).text).toContain("Looked at the finished product in the app's preview: 1 problem fixed, then approved.");
+    expect(runEndMessage(coded, { published: true }).text).toContain('Not verified yet: the published app has not been checked with these files (the check above used the preview).');
   });
 });

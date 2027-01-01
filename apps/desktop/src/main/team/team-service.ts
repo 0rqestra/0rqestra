@@ -183,6 +183,8 @@ export class TeamService {
   private webFor: ((projectId: string) => RunOptions["webSearch"] | null) | undefined;
   // Shared projects (team-ipc.ts): a run brings in a teammate's files while it works (runner.ts sharedFiles). Null: solo.
   private sharedFilesFor: ((projectId: string) => RunOptions["sharedFiles"] | null) | undefined;
+  // Visual quality control (visual-check.ts): the desktop app's capture of a finished product. Unset: nothing is looked at.
+  private captureProduct: RunOptions["captureProduct"] | undefined;
 
   constructor(
     private readonly adapters: AdapterSet,
@@ -217,6 +219,10 @@ export class TeamService {
 
   useSharedFiles(sharedFor: (projectId: string) => RunOptions["sharedFiles"] | null): void {
     this.sharedFilesFor = sharedFor;
+  }
+
+  useCapture(capture: RunOptions["captureProduct"]): void {
+    this.captureProduct = capture;
   }
 
   // Validates a start request without starting anything (so a reservation can be made first).
@@ -439,7 +445,7 @@ export class TeamService {
       } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), ...(this.captureProduct ? { captureProduct: this.captureProduct } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
       ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), recovery: kept.recovery !== false, replaceAgents: kept.replaceAgents !== false, ...(kept.maxAgents ? { limits: { maxParallel: kept.maxAgents } } : {}), ...(restore ? restoredBudget(kept.budget?.maxMicros ?? restore.limits?.maxMicros, restore) : kept.budget ? { budget: kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
