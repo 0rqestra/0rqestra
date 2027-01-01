@@ -86,11 +86,21 @@ export function remoteStage(view, where = 'remote') {
   return { live, version: live ? view.version ?? null : null, line: hostLine(view) };
 }
 
+// What was last said to be wrong, worded for the app as it is now. A message written while a version ran is kept after the app was
+// paused or stopped (older hosting workers report it unchanged), and an app that does not run is never said to be running.
+export function problemText(status, text = status?.lastError) {
+  const said = String(text || '').trim();
+  if ((status?.state === 'running' && !status.asleep) || status?.state === 'updating') return said;
+  return said
+    .replace(/\b(Version \d+) is running, but it failed its checks\./g, '$1 failed its checks.')
+    .replace(/, so (version \d+) keeps running\./g, ', so $1 was kept.');
+}
+
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);
   if (s === 'failed' || (s === 'running' && status?.lastError)) {
-    const why = String(status?.lastError || '').trim().slice(0, 240);
+    const why = problemText(status).slice(0, 240);
     const label = s === 'running' && status?.asleep ? 'Paused' : HOST_LABEL[s];
     return why ? `${label}: ${why}` : label;
   }
@@ -107,7 +117,7 @@ export function requestProblem(view, when = whenText) {
   const cut = (t) => String(t || '').trim().slice(0, 240);
   const why = p?.status === 'failed' ? cut(p.message) : '';
   if (!why || why === cut(view.lastError)) return null;
-  const shown = why.replace(/\bOnly 1 projects\b/g, 'Only 1 project'); // older hosting workers
+  const shown = problemText(view, why).replace(/\bOnly 1 projects\b/g, 'Only 1 project'); // older hosting workers
   const at = Date.parse(p.finishedAt ?? '');
   // Old news: the project has reported since, and it runs.
   if (view.state === 'running' && Date.parse(view.updatedAt ?? '') > at) return null;

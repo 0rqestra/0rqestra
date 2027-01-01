@@ -301,6 +301,21 @@ describe("the Hosting Controller", () => {
       expect(again.status("padel").failure).toMatchObject({ byHand: true });
     });
 
+    it("never says that a paused or stopped version is running, and still says which version it is", async () => {
+      let at = 1_000;
+      const c = make({ check: () => Promise.resolve(own("failed")), idleStopMs: 60_000, now: () => at });
+      await c.deploy("padel", src(), nodePlan);
+      at += 61_000;
+      await c.tick();
+      const why = "Version 1 failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500";
+      expect(c.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: why, paused: { version: 1, kind: "container" } });
+      await c.wake("padel");
+      expect(c.status("padel")).toMatchObject({ lastError: "Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500" });
+      expect(c.status("padel")).not.toHaveProperty("paused");
+      await c.stop("padel");
+      expect(c.status("padel").lastError).toBe(why);
+    });
+
     it("says that a version failed its checks also when a saved state does not say why", async () => {
       const first = make({ check: () => Promise.resolve(own("failed")) });
       await first.deploy("padel", src(), nodePlan);

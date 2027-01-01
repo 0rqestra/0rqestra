@@ -1,6 +1,6 @@
 // The Hosting page (HostingPage.jsx): every project the person has on Orqestra's servers, and how much room there is.
 // Plain functions over hosting.overview(). Nothing here names another account: capacity is counts only.
-import { HOST_BUSY, HOST_LABEL, HOST_STATES } from './hosting-ui.mjs';
+import { HOST_BUSY, HOST_LABEL, HOST_STATES, problemText, requestProblem } from './hosting-ui.mjs';
 
 const stateOf = (p) => (HOST_STATES.includes(p?.state) ? p.state : 'not_deployed');
 const pendingNow = (p) => ['queued', 'running'].includes(p?.pending?.status);
@@ -42,6 +42,12 @@ export function projectDetail(p, locals = []) {
   const of = projectOf(p, locals)?.name;
   const folder = folderOf(p);
   return [of && of !== label ? `App of ${of}` : 'App of a shared project', folder !== label ? folder : null].filter(Boolean).join(' · ');
+}
+
+// What a row says is wrong: a command that just failed here, one the server turned away, and why the project is failed or warned.
+export function rowProblems(p, failed = '') {
+  const own = (p.state === 'failed' || p.state === 'running') && problemText(p);
+  return [...new Set([failed, requestProblem(p), own].filter(Boolean).map(plainProblem))];
 }
 
 // A deploy that was turned away is worth a row for this long.

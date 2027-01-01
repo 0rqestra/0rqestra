@@ -176,3 +176,47 @@ export function deliveryStage(view, { repairing = false } = {}) {
   if (checked === 'failed') return stage('failed', 'Verification failed');
   return stage('unchecked', 'Running, not verified');
 }
+
+// How long after a run ended a sync must have finished to count: the project folder is copied over (2.5 s), then the changes are
+// picked up and files written in the last second wait for the next round.
+const SYNC_MARGIN_MS = 15_000;
+
+// The workspace version the files on this computer are at, and whether that says anything about the run: only a sync that finished
+// well after the run ended, with nothing left to send or kept back, does. `view`: the live view (head: the change list read so far,
+// often off; sync.version: where the last sync got to).
+function syncedFiles(view, run) {
+  const sync = view?.sync;
+  const known = [view?.head, sync?.version].filter(Number.isSafeInteger);
+  const version = known.length ? Math.max(...known) : null;
+  const unsent = Boolean(sync?.pending || sync?.conflicts || sync?.held || view?.bridge?.withheld?.length || view?.bridge?.clashes?.length);
+  const since = Number.isFinite(run?.endedAt) && Number.isFinite(sync?.lastSyncAt) && sync.lastSyncAt >= run.endedAt + SYNC_MARGIN_MS;
+  return { version, unsent, current: since && !unsent && !sync.readOnly ? version : null };
+}
+
+// What the checks of one published app say about the files a run left. Passed counts only for the files as this computer has them
+// after syncing the run's. A failure also counts when it was found after the run ended (a project moved to the cloud afterwards).
+function appCheck({ view, files }, run) {
+  if (!view) return { state: 'unverified' };
+  if (view.verification?.state === 'running') return { state: 'verifying' };
+  const here = syncedFiles(files, run);
+  const now = (revision) => here.current !== null && revision === here.current;
+  const moved = (revision) => here.unsent || (here.version !== null && revision != null && here.version > revision);
+  const after = (at) => Number.isFinite(run?.endedAt) && at >= run.endedAt;
+  const v = view.verification && (view.verification.attempt === view.version || (view.version == null && view.asleep)) ? view.verification : null;
+  const failure = failureOf(view);
+  const checked = failure && view.verification?.attempt === failure.attempt ? view.verification : v?.state === 'failed' ? v : null;
+  const at = checked?.at ?? failure?.at;
+  const revision = checked?.revision ?? failure?.revision;
+  if ((failure || checked) && (now(revision) || after(at))) {
+    const wrong = checked?.checks?.find((c) => c.required !== false && c.status === 'failed');
+    return { state: 'failed', kind: failure?.kind ?? 'checks', reason: wrong ? `${wrong.title}: ${wrong.detail}` : failure?.summary ?? '', changed: moved(revision) };
+  }
+  if (v?.state === 'passed' && now(v.revision)) return { state: 'passed' };
+  return { state: onItsWay(view) ? 'publishing' : 'unverified' };
+}
+
+// The same for all published apps of the project (`seen`: verified-delivery-watch.mjs): one that failed decides, and passed means all did.
+export function publishedCheck(seen, run) {
+  const all = Object.values(seen ?? {}).map((entry) => appCheck(entry, run));
+  return ['failed', 'verifying', 'publishing', 'unverified', 'passed'].map((state) => all.find((c) => c.state === state)).find(Boolean) ?? { state: 'unverified' };
+}

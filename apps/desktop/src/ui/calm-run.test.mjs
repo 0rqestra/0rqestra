@@ -16,6 +16,17 @@ describe('runEndMessage', () => {
     // A document changes nothing that is published.
     expect(runEndMessage(run('done', [task('a', 'done', { files: [{ path: 'notes/plan.md' }] })]), { published: true }).tone).toBe('done');
   });
+  it('says what the published app was found to be, and never calls a failed check "not verified"', () => {
+    const coded = run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })]);
+    const said = (published) => runEndMessage(coded, { published }).text.replace('Implementation complete. The work is written and reviewed.', '').trim();
+    expect(said({ state: 'passed' })).toBe('Verified: the published app passed its checks.');
+    expect(said({ state: 'verifying' })).toBe('Verifying: the published app is being checked.');
+    expect(said({ state: 'publishing' })).toBe('Not verified yet: the app is being published.');
+    expect(said({ state: 'failed', kind: 'checks', reason: 'Two players meet: status 500' })).toBe('Verification failed: the published app did not pass its checks. Two players meet: status 500.');
+    expect(said({ state: 'failed', kind: 'build', reason: 'npm run build failed.', changed: true })).toBe('Verification failed: the app could not be published. npm run build failed. The files have changed since, and have not been checked again.');
+    // An earlier run's files have been written over by a later one: nothing is claimed about them.
+    expect(said({ state: 'superseded' })).toBe('');
+  });
   it('says when the app built the project, and never says Done when the build fails', () => {
     const coded = (verification) => run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })], { verification });
     expect(runEndMessage(coded({ build: 'passed', tests: 'not_run' })).text).toContain('The project builds when the app runs it. Not tested:');

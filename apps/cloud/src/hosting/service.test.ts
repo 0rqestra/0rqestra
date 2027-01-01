@@ -658,7 +658,7 @@ describe("the hosting worker's loop", () => {
     now += 61_000;
     await controller.tick();
     await s.sync();
-    expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", asleep: true });
+    expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", asleep: true, version: 1, kind: "container" });
     building = () => void s.progress(s.keyOf(OWNER_A, "padel"));
     backend.add(OWNER_A, "padel", "deploy");
     const before = backend.reports.length;

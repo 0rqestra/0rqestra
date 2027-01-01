@@ -96,7 +96,9 @@ export async function watchOnce(apps, ctx) {
     }
     const failure = failureOf(view);
     const plan = failure ? await decide(app, ctx, view, failure) : null;
-    seen[app.id] = { view, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' || plan?.act === 'restored' }) };
+    // What this computer has read of the workspace, to tell whether what was checked is what the files are now.
+    const files = app.shared && ctx.live ? await quietly(() => ctx.live.view(app.shared.sharedProjectId, false)) : null;
+    seen[app.id] = { view, files, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' || plan?.act === 'restored' }) };
   }
   return seen;
 }

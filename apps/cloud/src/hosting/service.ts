@@ -437,7 +437,7 @@ export class HostingService {
     const live = asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: asleep ? "running" : s.state, ...(asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, verifiedVersion: s.verifiedVersion ?? null, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? null,
+        state: asleep ? "running" : s.state, ...(asleep ? { asleep: true } : {}), version: s.current?.version ?? (asleep ? s.paused?.version : null) ?? null, versions: s.versions, verifiedVersion: s.verifiedVersion ?? null, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? (asleep ? s.paused?.kind : null) ?? null,
         // Why the last start or deploy failed: the cause, what to do, and which workspace version it was (null: not from a shared workspace).
         ...(s.failure ? { failure: { ...s.failure, summary: s.failure.summary.slice(0, 300), file: s.failure.file?.slice(0, 200) ?? null, revision: this.built.get(s.project)?.get(s.failure.attempt) ?? null } } : {}),
         // What the checks of the latest started version found, and which workspace version that was.

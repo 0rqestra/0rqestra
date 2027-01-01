@@ -72,6 +72,8 @@ export interface HostStatus {
   buildLog: string[];
   // Stopped for being idle: it starts again by itself when someone opens it (wake).
   asleep?: boolean;
+  // Which version a paused project wakes into (nothing of it runs, so `current` is null).
+  paused?: { version: number; kind: Kind };
   // Which attempt the build log is of, and whether that build worked (null: no build has been made).
   build?: { attempt: number; ok: boolean } | null;
   // Why the last start or deploy failed, or why the running one stopped. Gone once a start works again.
@@ -285,7 +287,10 @@ export class HostingController {
   status(project: string): HostStatus {
     const e = this.entries.get(project);
     const byHand = e?.failure ? e.versions.find((v) => v.version === e.failure!.attempt)?.byHand === true : false;
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), verifiedVersion: e ? lastVerified(e) : null, buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary), ...(byHand ? { byHand: true as const } : {}) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
+    // A warning written while a version ran stays when it is paused or stopped: then it is not said to be running.
+    const said = e?.lastError == null ? null : e.current ? e.lastError : e.lastError.replace(/^(Version \d+) is running, but it failed its checks\./, "$1 failed its checks.");
+    const paused = e?.asleep && !e.current ? e.versions.find((v) => v.version === e.lastGood) : undefined;
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: said === null ? null : this.redact(project, said), versions: (e?.versions ?? []).map((v) => v.version), verifiedVersion: e ? lastVerified(e) : null, buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary), ...(byHand ? { byHand: true as const } : {}) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}), ...(paused ? { paused: { version: paused.version, kind: kindOf(paused.plan) } } : {}) };
   }
 
   // acceptChecks: a person accepted the checks that this running version had taken away.

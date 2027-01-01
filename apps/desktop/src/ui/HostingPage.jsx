@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { requestProblem, HOST_BUSY } from './hosting-ui.mjs';
-import { capacityNote, capacityRows, overviewControls, overviewStatus, plainProblem, projectDetail, projectLabel, sortProjects, visibleProjects } from './hosting-overview.mjs';
+import { HOST_BUSY } from './hosting-ui.mjs';
+import { capacityNote, capacityRows, overviewControls, overviewStatus, projectDetail, projectLabel, rowProblems, sortProjects, visibleProjects } from './hosting-overview.mjs';
 import { sharedProjectsOf } from './teams-ui.mjs';
 
 // The Hosting page: every project this person hosts, also those that are no longer on this computer, with Start and Stop.
@@ -89,8 +89,7 @@ export function HostingPage({ projects, Icon, notify, onBack }) {
             const detail = projectDetail(p, known);
             const status = overviewStatus(p);
             const controls = overviewControls(p);
-            const refused = requestProblem(p);
-            const problems = [...new Set([failed[rowId(p)], refused, (p.state === 'failed' || p.state === 'running') && p.lastError].filter(Boolean).map(plainProblem))];
+            const problems = rowProblems(p, failed[rowId(p)]);
             const room = problems.map((x) => capacityNote(x, capacity)).find(Boolean);
             const waiting = ['queued', 'running'].includes(p.pending?.status);
             return <li key={rowId(p)}>

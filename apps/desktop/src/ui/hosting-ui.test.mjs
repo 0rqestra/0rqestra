@@ -1,3 +1,4 @@
+import { rowProblems } from './hosting-overview.mjs';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage, shownStage } from './hosting-ui.mjs';
@@ -378,6 +379,15 @@ describe('paused and old failures', () => {
   it('says Paused with the reason when a sleeping app could not be woken', () => {
     const why = 'Not started when someone opened it. The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.';
     expect(hostLine(status('running', { asleep: true, lastError: why }))).toBe(`Paused: ${why}`);
+    // A message an older worker saved while the version ran: a paused app is never said to be running.
+    const saved = 'Version 1 is running, but it failed its checks. Join: nobody met';
+    expect(hostLine(status('running', { lastError: saved }))).toBe(`Running: ${saved}`);
+    expect(hostLine(status('running', { asleep: true, lastError: saved }))).toBe('Paused: Version 1 failed its checks. Join: nobody met');
+    expect(remoteStage(status('running', { asleep: true, inApp: true, lastError: saved })).line).toBe('Paused: Version 1 failed its checks. Join: nobody met');
+    const kept = 'Version 2 failed its checks, so version 1 keeps running. Join: nobody met';
+    expect(hostLine(status('running', { asleep: true, lastError: kept }))).toBe('Paused: Version 2 failed its checks, so version 1 was kept. Join: nobody met');
+    expect(rowProblems({ state: 'running', asleep: true, lastError: saved, versions: [1] })).toEqual(['Version 1 failed its checks. Join: nobody met']);
+    expect(rowProblems({ state: 'running', lastError: saved, versions: [1] })).toEqual([saved]);
   });
   it('calls a sleeping app Paused in the chip and the runtime log', () => {
     expect(shownStage(status('running', { asleep: true }), { stage: 'verified', label: 'Verified' })).toEqual({ stage: 'paused', label: 'Paused' });
