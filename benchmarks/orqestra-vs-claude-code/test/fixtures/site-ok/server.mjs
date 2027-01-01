@@ -1,0 +1,4 @@
+// A reference site for the grader's tests: started with `npm start`, listening on PORT.
+import http from "node:http";
+const page = `<!doctype html><html><head><meta charset="utf-8"><title>Pendla</title><style>body{font-family:sans-serif;margin:0}header{background:linear-gradient(90deg,#0a7,#07a);color:#fff;padding:80px 40px}section{padding:40px}button{font-size:20px;padding:10px 24px}</style></head><body><header><h1>Pendla smartare</h1><p>Appen för cykelpendlare.</p><button onclick="document.getElementById('more').style.display='block'">Get started</button></header><section id="more" style="display:none;background:#fe9"><h2>Priser</h2><p>Gratis, Plus och Team.</p></section><section><h2>Funktioner</h2><ul><li>Rutter</li><li>Väder</li><li>Statistik</li></ul></section></body></html>`;
+http.createServer((req, res) => { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(page); }).listen(Number(process.env.PORT) || 3000, "127.0.0.1");
