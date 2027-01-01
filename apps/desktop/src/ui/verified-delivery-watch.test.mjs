@@ -253,3 +253,29 @@ describe('what the run says about the published app', () => {
     expect(publishedCheck({}, { endedAt: 4 })).toEqual({ state: 'unverified' });
   });
 });
+
+describe('a published app that waits for a person, and commands that publish nothing', () => {
+  const files = { head: 7, sync: { files: 4, pending: 0, conflicts: 0, lastSyncAt: 1_000_000, version: 7 } };
+  const check = (view) => publishedCheck({ a: { view, files } }, { endedAt: 4 });
+  const row = (id, status, detail = '') => ({ id, title: id, required: true, status, detail });
+  const waiting = (rows) => ({ ...passed, verification: { attempt: 3, at: 9, state: 'waiting', revision: 7, checks: rows } });
+  const person = 'For a person to check.';
+
+  it('says what is left for a person, and never that it passed', () => {
+    expect(check(waiting([row('home', 'passed'), row('a', 'waiting', person), row('b', 'waiting', person)]))).toEqual({ state: 'manual', count: 2 });
+    expect(check(waiting([row('a', 'waiting', person), row('b', 'waiting', 'There is no browser for checks on this server.')]))).toEqual({ state: 'waiting' });
+    expect(check(waiting([]))).toEqual({ state: 'unverified' });
+    // Of other files than the ones here now: nothing is claimed.
+    expect(publishedCheck({ a: { view: waiting([row('a', 'waiting', person)]), files: { ...files, head: 9 } } }, { endedAt: 4 })).toEqual({ state: 'unverified' });
+  });
+
+  it('is not being published while it is stopped, started or restarted, and a stop changes nothing that was checked', () => {
+    for (const action of ['stop', 'start', 'restart']) {
+      expect(check({ ...passed, pending: { action, status: 'running' } })).toEqual({ state: 'passed' });
+    }
+    expect(check({ ...passed, state: 'stopped', version: null })).toEqual({ state: 'passed' });
+    expect(check({ ...passed, state: 'stopped', version: null, pending: { action: 'stop', status: 'running' }, verification: null })).toEqual({ state: 'unverified' });
+    expect(check({ ...passed, verification: null, pending: { action: 'deploy', status: 'running' } })).toEqual({ state: 'publishing' });
+    expect(check({ ...passed, verification: null, state: 'building' })).toEqual({ state: 'publishing' });
+  });
+});

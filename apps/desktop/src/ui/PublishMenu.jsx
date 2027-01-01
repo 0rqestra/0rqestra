@@ -78,6 +78,7 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true, onP
 
   const act = async (work) => { setWorking(true); try { await work(); await load(); } catch (e) { setError(message(e)); } finally { setWorking(false); } };
   const publish = async () => {
+    if (keys?.blocked || keys?.tone === 'busy') return;
     if (keys?.tone === 'warn' && !(await askConfirm(`Publish ${product.name} with ${keys.text.toLowerCase()}?\n\n${keys.detail}`, { confirm: 'Publish anyway', danger: true }))) return;
     const again = state.tone === 'live';
     await act(async () => { await api.request(projectId, 'deploy', root ? { root } : null, shared, product.name); say(again ? 'Updating it with the current files.' : `Publishing ${product.name}.`); });
@@ -140,7 +141,7 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true, onP
       {error && <div className="publish-error" role="alert">{error}</div>}
       <div className="publish-foot">
         {action.cloudFirst && <p className="publish-why">{action.why}{onPutInCloud && <> <button type="button" className="publish-domain" onClick={() => { setOpen(false); onPutInCloud(); }}>Keep files in Orqestra Cloud…</button></>}</p>}
-        <button type="button" className="publish-go" disabled={working || action.disabled} title={action.why} onClick={() => void publish()}>{action.label}</button>
+        <button type="button" className="publish-go" disabled={working || action.disabled || keys?.blocked || keys?.tone === 'busy'} title={keys?.blocked ? keys.text : action.why} onClick={() => void publish()}>{action.label}</button>
       </div>
     </div>}
   </span>;

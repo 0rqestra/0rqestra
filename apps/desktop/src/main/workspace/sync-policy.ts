@@ -179,7 +179,7 @@ export function parseIgnore(text: string, base: string): Rule[] {
   return runs.map(({ negate, dirOnly, anchored, bodies }) => ({ negate, dirOnly, re: new RegExp(`^${prefix}${anchored ? "" : "(?:.*/)?"}(?:${bodies.join("|")})$`, flags) }));
 }
 
-function ignored(rules: Rule[], rel: string, isDir: boolean): boolean | null {
+export function ignored(rules: Rule[], rel: string, isDir: boolean): boolean | null {
   let result: boolean | null = null;
   for (const r of rules) {
     if (r.dirOnly && !isDir) continue;
@@ -190,7 +190,7 @@ function ignored(rules: Rule[], rel: string, isDir: boolean): boolean | null {
 
 export interface ScannedFile { rel: string; size: number; mtimeMs: number }
 
-const IGNORE_FILES = [".gitignore", ".orqestraignore"];
+export const IGNORE_FILES = [".gitignore", ".orqestraignore"];
 
 // Every file of a workspace folder that this computer sends: regular files only (links are never
 // followed), outside the built-in exclusions and the project's ignore files.

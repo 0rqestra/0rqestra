@@ -190,3 +190,11 @@ describe('a refused first deploy', () => {
     expect(deliveryStage(view)).toBeNull();
   });
 });
+
+describe('the checks of a version that was rolled back to by an older worker', () => {
+  it('are still offered, and said to be not kept', () => {
+    expect(checksOf({ version: 1, verification: { attempt: 1, at: 1, state: 'waiting', checks: [], revision: null } })).toMatchObject({ version: 1, running: true, rows: [] });
+    expect(checksOf({ version: 1, verification: { attempt: 2, at: 1, state: 'running', checks: [], revision: null } })).toBeNull();
+    expect(checksOf({ version: 1, verification: null })).toBeNull();
+  });
+});

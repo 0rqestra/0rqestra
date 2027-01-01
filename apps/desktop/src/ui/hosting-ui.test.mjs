@@ -1,3 +1,5 @@
+import { deliveryStage } from './verified-delivery.mjs';
+import { overviewStatus } from './hosting-overview.mjs';
 import { rowProblems } from './hosting-overview.mjs';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -403,5 +405,28 @@ describe('paused and old failures', () => {
     expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }))).toBeNull();
     expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T09:00:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
     expect(requestProblem(status('stopped', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
+  });
+});
+
+describe('one state while a command is under way', () => {
+  const at = (state, action, over = {}) => status(state, { version: 1, versions: [1], inApp: true, pending: { action, status: 'running' }, ...over });
+  it('says Starting, Restarting or Stopping everywhere, whatever was last reported', () => {
+    for (const [action, word] of [['start', 'Starting'], ['restart', 'Restarting'], ['stop', 'Stopping'], ['rollback', 'Rolling back']]) {
+      for (const state of ['running', 'stopped', 'failed', 'starting']) {
+        const view = at(state, action, { lastError: 'Version 1 is running, but it failed its checks.' });
+        expect(hostLine(view)).toBe(word);
+        expect(shownStage(view, deliveryStage(view))).toBeNull();
+        expect(overviewStatus(view).label).toBe(word);
+      }
+    }
+    expect(remoteStage(at('stopped', 'start'))).toMatchObject({ live: false, line: 'Starting' });
+    expect(remoteStage(at('running', 'restart'))).toMatchObject({ live: false, line: 'Restarting' });
+    expect(hostLine(status('starting'))).toBe('Starting');
+  });
+  it('keeps the running version shown while a deploy is on its way', () => {
+    const view = at('running', 'deploy');
+    expect(hostLine(view)).toBe('Running · version 1');
+    expect(shownStage(view, deliveryStage(view))).toMatchObject({ label: 'Deploying' });
+    expect(remoteStage(view).live).toBe(true);
   });
 });

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage, shownStage } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage, shownStage, underWay } from './hosting-ui.mjs';
 import { capacityNote, isCapacityRefusal } from './hosting-overview.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
@@ -218,13 +218,13 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   };
   return <div className="hosting-bar" aria-label="Hosting">
     <div className="hosting-row">
-      <span className={`status-dot ${view?.state === 'running' && !view.asleep ? 'status-dot-live' : ''}`} />
+      <span className={`status-dot ${view?.state === 'running' && !view.asleep && !underWay(view) ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
       {stage && <span className={`hosting-stage hosting-stage-${stage.stage}`}>{stage.label}</span>}
       {where === 'remote' && delivery?.held && <details className="hosting-note hosting-source hosting-source-warn" role="status"><summary>{delivery.held.text}</summary><ul>{delivery.held.files.map((f) => <li key={f.path}><span className="setup-path">{f.path}</span> <small>{f.why}</small></li>)}</ul></details>}
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
       {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
-      {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
+      {waiting && (view.pending.status === 'queued' || !underWay(view)) && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />
       {controls.openFiles && <button type="button" className="preview-select" title="Open the project's files, the same ones every member sees" onClick={onOpenFiles}>Open Files</button>}
@@ -269,6 +269,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     </div>}
     {panel === 'checks' && checks && <ul className="hosting-checks" aria-label="Checks">
       <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}{checks.revision ? `, built from change ${checks.revision} of the files` : ''}.{checks.lastVerified ? ` Last version that passed: ${checks.lastVerified}.` : ''}</li>
+      {checks.rows.length === 0 && <li className="hosting-note">The checks of this version were not kept. Redeploy to run them again.</li>}
       {checks.rows.map((c) => <li key={c.id} className={`hosting-check hosting-check-${c.status}`}><span aria-label={c.status}>{CHECK_MARK[c.status]}</span> {c.title}{c.required ? '' : ' (optional)'}{c.detail && <small>{c.detail}</small>}</li>)}
     </ul>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">

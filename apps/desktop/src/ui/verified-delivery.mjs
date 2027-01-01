@@ -2,6 +2,7 @@
 // Plain functions over the status the server reports (apps/cloud/src/hosting), so nothing here takes an agent's word for anything.
 
 import { runFiles } from './calm-run.mjs';
+import { underWay } from './hosting-ui.mjs';
 
 export const MAX_REPAIRS = 3;
 // The project's own limit on repair attempts (ProjectMenu), when it is a sensible one.
@@ -146,7 +147,8 @@ export function repairStalled(messages, changes) {
 // The checks of the latest checked version, with what was wrong. running: they are of the version that runs now.
 export function checksOf(view) {
   const v = view?.verification;
-  if (!v?.checks?.length) return null;
+  // No rows: an older worker kept only the verdict of a version it was rolled back to.
+  if (!v || !Array.isArray(v.checks) || (v.state === 'running' && !v.checks.length)) return null;
   const known = view.verifiedVersion ?? null;
   return { version: v.attempt, running: v.attempt === view.version, revision: v.revision ?? null, lastVerified: known === v.attempt ? null : known, rows: v.checks.map((c) => ({ id: c.id, title: c.title, required: c.required !== false, status: c.status, detail: c.status === 'passed' ? '' : c.detail })) };
 }
@@ -164,7 +166,9 @@ export function deliveryStage(view, { repairing = false } = {}) {
   const stage = (name, label) => ({ stage: name, label });
   const verifying = view.verification?.state === 'running';
   if (verifying) return stage('verifying', 'Verifying');
-  if (onItsWay(view)) return stage('deploying', 'Deploying');
+  const doing = underWay(view);
+  if (doing) return stage(doing === 'Stopping' ? 'stopping' : 'starting', doing);
+  if (onItsWay(view)) return stage(view.state === 'starting' && view.pending?.action !== 'deploy' ? 'starting' : 'deploying', view.state === 'starting' && view.pending?.action !== 'deploy' ? 'Starting' : 'Deploying');
   if (failureOf(view)) return repairing ? stage('repairing', 'Repairing') : stage('failed', 'Verification failed');
   if (view.state === 'failed') return stage('failed', 'Failed');
   if (view.state === 'stopped') return stage('stopped', 'Stopped');
@@ -202,7 +206,8 @@ function appCheck({ view, files }, run) {
   const now = (revision) => here.current !== null && revision === here.current;
   const moved = (revision) => here.unsent || (here.version !== null && revision != null && here.version > revision);
   const after = (at) => Number.isFinite(run?.endedAt) && at >= run.endedAt;
-  const v = view.verification && (view.verification.attempt === view.version || (view.version == null && view.asleep)) ? view.verification : null;
+  // A paused or stopped app reports no version; the latest check is still of what it would run.
+  const v = view.verification && (view.verification.attempt === view.version || (view.version == null && (view.asleep || view.state === 'stopped'))) ? view.verification : null;
   const failure = failureOf(view);
   const checked = failure && view.verification?.attempt === failure.attempt ? view.verification : v?.state === 'failed' ? v : null;
   const at = checked?.at ?? failure?.at;
@@ -212,11 +217,22 @@ function appCheck({ view, files }, run) {
     return { state: 'failed', kind: failure?.kind ?? 'checks', reason: wrong ? `${wrong.title}: ${wrong.detail}` : failure?.summary ?? '', changed: moved(revision) };
   }
   if (v?.state === 'passed' && now(v.revision)) return { state: 'passed' };
-  return { state: onItsWay(view) ? 'publishing' : 'unverified' };
+  if (v?.state === 'waiting' && now(v.revision)) return waitingFor(v.checks ?? []);
+  // Only a deploy publishes: stopping, starting or restarting what is there does not.
+  const deploying = !underWay(view) && ((view.pending?.action !== 'stop' && ['queued', 'running'].includes(view.pending?.status)) || ['queued', 'building', 'updating'].includes(view.state));
+  return { state: deploying ? 'publishing' : 'unverified' };
+}
+
+// A check that waits: for a person (the project's own "manual" criteria), or because it could not be run.
+function waitingFor(checks) {
+  const left = checks.filter((c) => c.required !== false && c.status === 'waiting');
+  // The worker reports the first 15 checks: with that many, one that could not be run may be among the rest.
+  if (!left.length || checks.length >= 15) return { state: 'unverified' };
+  return left.every((c) => c.detail === 'For a person to check.') ? { state: 'manual', count: left.length } : { state: 'waiting' };
 }
 
 // The same for all published apps of the project (`seen`: verified-delivery-watch.mjs): one that failed decides, and passed means all did.
 export function publishedCheck(seen, run) {
   const all = Object.values(seen ?? {}).map((entry) => appCheck(entry, run));
-  return ['failed', 'verifying', 'publishing', 'unverified', 'passed'].map((state) => all.find((c) => c.state === state)).find(Boolean) ?? { state: 'unverified' };
+  return ['failed', 'verifying', 'publishing', 'unverified', 'waiting', 'manual', 'passed'].map((state) => all.find((c) => c.state === state)).find(Boolean) ?? { state: 'unverified' };
 }

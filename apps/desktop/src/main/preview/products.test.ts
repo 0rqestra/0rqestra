@@ -183,3 +183,11 @@ describe("which folder the preview shows", () => {
     expect(choosePreviewSource("/app", "/mine", (r) => { if (r === "/mine") throw new Error("gone"); return [p("root", "web", 1)]; }).from).toBe("app");
   });
 });
+
+describe("a large product", () => {
+  it("lists every file it found, not only the first two hundred", () => {
+    write("index.html", "<title>Big</title>");
+    for (let i = 0; i < 450; i++) write(`data/f${i}.json`, "{}");
+    expect(findProducts(dir)[0]!.files).toHaveLength(451);
+  });
+});

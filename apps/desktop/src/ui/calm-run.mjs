@@ -148,6 +148,8 @@ function publishedLine(check) {
   if (check?.state === 'verifying') return 'Verifying: the published app is being checked.';
   if (check?.state === 'publishing') return 'Not verified yet: the app is being published.';
   if (check?.state === 'superseded') return '';
+  if (check?.state === 'manual') return `Not verified yet: the required automated checks passed, and ${check.count === 1 ? '1 check is' : `${check.count} checks are`} left for a person.`;
+  if (check?.state === 'waiting') return 'Not verified yet: some checks of the published app could not be run.';
   if (check?.state !== 'failed') return 'Not verified yet: the published app has not been checked with these files.';
   const what = check.kind === 'checks' ? 'the published app did not pass its checks' : 'the app could not be published';
   const reason = String(check.reason || '').trim().slice(0, 240);

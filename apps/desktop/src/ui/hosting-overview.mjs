@@ -1,6 +1,6 @@
 // The Hosting page (HostingPage.jsx): every project the person has on Orqestra's servers, and how much room there is.
 // Plain functions over hosting.overview(). Nothing here names another account: capacity is counts only.
-import { HOST_BUSY, HOST_LABEL, HOST_STATES, problemText, requestProblem } from './hosting-ui.mjs';
+import { HOST_BUSY, HOST_LABEL, HOST_STATES, problemText, requestProblem, underWay } from './hosting-ui.mjs';
 
 const stateOf = (p) => (HOST_STATES.includes(p?.state) ? p.state : 'not_deployed');
 const pendingNow = (p) => ['queued', 'running'].includes(p?.pending?.status);
@@ -8,6 +8,8 @@ const pendingNow = (p) => ['queued', 'running'].includes(p?.pending?.status);
 // What the chip says. A running app that sleeps is Paused; a first deploy nobody has taken yet is Queued.
 export function overviewStatus(p) {
   const s = stateOf(p);
+  const doing = underWay(p);
+  if (doing) return { id: doing === 'Starting' || doing === 'Restarting' ? 'starting' : 'updating', label: doing };
   if (s === 'running' && p.asleep) return { id: 'paused', label: 'Paused' };
   if (s === 'not_deployed' && pendingNow(p)) return { id: 'queued', label: HOST_LABEL.queued };
   return { id: s, label: HOST_LABEL[s] };

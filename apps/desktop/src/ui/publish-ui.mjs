@@ -70,8 +70,11 @@ export function publishVisibility(view, { shared = false } = {}) {
 export function securityLine(check) {
   if (!check) return null;
   if (check.loading) return { tone: 'busy', text: 'Looking for keys and passwords in the files…' };
-  if (check.error || !(check.checked > 0)) return null;
+  if (check.error || !(check.checked > 0 || check.incomplete || check.unread)) return null;
   const findings = Array.isArray(check.findings) ? check.findings.filter((f) => f && typeof f.file === 'string') : [];
+  // Not every file was read: publishing stops, whatever was found in the ones that were.
+  if (check.incomplete) return { tone: 'warn', blocked: true, ...(findings.length ? { files: [...new Set(findings.map((f) => f.file))] } : {}), text: 'Not every file could be checked for keys', detail: `${check.incomplete} Publishing is stopped until every file can be checked.` };
+  if (!findings.length && check.unread) return { tone: 'warn', text: 'Not every file could be checked for keys', detail: `${check.unread} What cannot be read is not sent from this computer.` };
   if (!findings.length) return { tone: 'ok', text: 'No keys or passwords in the files' };
   const files = [...new Set(findings.map((f) => f.file))];
   const kinds = [...new Set(findings.map((f) => String(f.kind || 'a key')))];

@@ -82,7 +82,9 @@ export function hostedProduct(product) {
 export function remoteStage(view, where = 'remote') {
   const s = state(view);
   if (where !== 'remote' || view?.inApp !== true || s === 'not_deployed') return null;
-  const live = (s === 'running' && !view.asleep) || (s === 'updating' && view.version != null);
+  // While it is started, restarted or stopped there is nothing steady to show; a rollback keeps serving until the other one answers.
+  const replaced = ['Starting', 'Restarting', 'Stopping'].includes(underWay(view));
+  const live = !replaced && ((s === 'running' && !view.asleep) || (s === 'updating' && view.version != null));
   return { live, version: live ? view.version ?? null : null, line: hostLine(view) };
 }
 
@@ -96,9 +98,16 @@ export function problemText(status, text = status?.lastError) {
     .replace(/, so (version \d+) keeps running\./g, ', so $1 was kept.');
 }
 
+// The command that is under way and replaces or ends what runs, in one word for the row, the preview and the Hosting page; else null.
+// A deploy is not one: the version that runs keeps serving meanwhile, and the row says both.
+const UNDER_WAY = { start: 'Starting', restart: 'Restarting', stop: 'Stopping', rollback: 'Rolling back' };
+export const underWay = (view) => (['queued', 'running'].includes(view?.pending?.status) ? UNDER_WAY[view.pending.action] ?? null : null);
+
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);
+  const doing = underWay(status);
+  if (doing) return doing;
   if (s === 'failed' || (s === 'running' && status?.lastError)) {
     const why = problemText(status).slice(0, 240);
     const label = s === 'running' && status?.asleep ? 'Paused' : HOST_LABEL[s];
@@ -128,6 +137,8 @@ const whenText = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric'
 
 // The chip beside the state (verified-delivery.mjs, deliveryStage) as shown: a sleeping app is Paused, unless something is wrong with it.
 export function shownStage(view, stage) {
+  // The state line already says it.
+  if (underWay(view) && ['starting', 'stopping', 'deploying'].includes(stage?.stage)) return null;
   return stage && view?.state === 'running' && view.asleep && ['verified', 'unchecked', 'waiting'].includes(stage.stage) ? { stage: 'paused', label: 'Paused' } : stage;
 }
 

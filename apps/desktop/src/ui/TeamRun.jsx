@@ -1,4 +1,5 @@
 // Compact in-chat controls for plans and runs; operational details are shown only on request.
+import { planSizeNote } from './plan-parts.mjs';
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
@@ -127,6 +128,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
         })}
       </ol>
       {customer && customerFinalCheck(routing) && <p className="plan-final-check">{customerFinalCheck(routing)}</p>}
+      {planSizeNote(assignments) && <p className="plan-final-check">{planSizeNote(assignments)}</p>}
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}

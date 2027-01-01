@@ -20,6 +20,9 @@ describe('runEndMessage', () => {
     const coded = run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })]);
     const said = (published) => runEndMessage(coded, { published }).text.replace('Implementation complete. The work is written and reviewed.', '').trim();
     expect(said({ state: 'passed' })).toBe('Verified: the published app passed its checks.');
+    expect(said({ state: 'manual', count: 2 })).toBe('Not verified yet: the required automated checks passed, and 2 checks are left for a person.');
+    expect(said({ state: 'manual', count: 1 })).toBe('Not verified yet: the required automated checks passed, and 1 check is left for a person.');
+    expect(said({ state: 'waiting' })).toBe('Not verified yet: some checks of the published app could not be run.');
     expect(said({ state: 'verifying' })).toBe('Verifying: the published app is being checked.');
     expect(said({ state: 'publishing' })).toBe('Not verified yet: the app is being published.');
     expect(said({ state: 'failed', kind: 'checks', reason: 'Two players meet: status 500' })).toBe('Verification failed: the published app did not pass its checks. Two players meet: status 500.');
@@ -148,7 +151,7 @@ describe('runEndMessage', () => {
     // Like the automatic re-plan, the click sends one quiet line (autoStep), not the long instruction as the person's
     // own message, and marks the run so the button goes away.
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toContain("autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:outstandingRequirements(m.run),auto:'replan'});}");
+    expect(app).toContain("autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:[...outstandingRequirements(m.run),...heldRequirements(m.run,");
     expect(app).not.toContain('sendLive(replanMessage(m.run),');
     expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{run.status === 'stopped' && onReplan && !handled && !run.undone && <button type=\"button\" className=\"shell-button\" title=\"Ask the Manager to plan what is left\" onClick={onReplan}>Continue</button>}");
   });

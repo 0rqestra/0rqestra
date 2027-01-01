@@ -64,6 +64,9 @@ function runnableApp(root: string, rel: string): { name: string | null } | null 
 
 const INPUT_FOLDERS = /^(canvas|sources?|notes|references?|refs|material|materials|kursmaterial|underlag|downloads?|node_modules|\.git|\.orqestra)$/i;
 
+// The folder each product's file list belongs to: the key check before publishing reads that whole folder.
+export const productFolders = new WeakMap<readonly unknown[], string>();
+
 export function findProducts(root: string): Product[] {
   const files = listFiles(root, 500);
   const chosen: { folder: string; entry: string; kind: "web" | "app" | "document"; appName: string | null }[] = [];
@@ -147,6 +150,7 @@ export function findProducts(root: string): Product[] {
       const guess = detectKind({ packageJson: pkg, files: own.map(rel), read });
       kindInfo = { appKind: guess.kind, appKindReason: guess.reason };
     }
+    productFolders.set(own, folder);
     return {
       ...kindInfo,
       id: kind === "document" && chosen.some(c => c.folder === folder && c.kind !== "document") ? `${folder || "root"}-document` : folder || "root",
@@ -154,7 +158,7 @@ export function findProducts(root: string): Product[] {
       entry,
       name: name ?? appName ?? (kind === "document" ? path.basename(entry, path.extname(entry)) : folder ? folder.split("/").pop()! : kind === "app" ? "App" : "Web page"),
       kind,
-      files: own.slice(0, 200),
+      files: own,
       updatedAt: Math.round(updatedAt),
     };
   });

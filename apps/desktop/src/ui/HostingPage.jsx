@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_BUSY } from './hosting-ui.mjs';
+import { HOST_BUSY, underWay } from './hosting-ui.mjs';
 import { capacityNote, capacityRows, overviewControls, overviewStatus, projectDetail, projectLabel, rowProblems, sortProjects, visibleProjects } from './hosting-overview.mjs';
 import { sharedProjectsOf } from './teams-ui.mjs';
 
@@ -97,7 +97,7 @@ export function HostingPage({ projects, Icon, notify, onBack }) {
               <div className="hosting-list-main">
                 <strong>{name}</strong>
                 <small>{[detail, p.kind === 'files' ? 'Static site' : p.kind === 'container' ? 'Server app' : null, p.version != null ? `version ${p.version}` : null, p.owned === false ? 'Shared with you' : null].filter(Boolean).join(' · ')}</small>
-                {waiting && <small>{p.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${p.pending.action} in progress`}</small>}
+                {waiting && (p.pending.status === 'queued' || !underWay(p)) && <small>{p.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${p.pending.action} in progress`}</small>}
                 {p.confirmed === false && p.state !== 'not_deployed' && <small>Status not confirmed by the server</small>}
                 {problems.map((x) => <small key={x} className="hosting-error">{x}</small>)}
                 {room && <small role="status">{room}</small>}
