@@ -65,4 +65,20 @@ describe("planning through two orchestrators", () => {
       expect(phases.map((p) => p.phase)).toEqual(["planning", "dispatching"]);
     }
   });
+
+  it("the plan of substantial work reasons at the planning floor; a level the person chose for the Planner is kept", async () => {
+    const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+    const E = ["low", "medium", "high", "xhigh"];
+    const toolModels = { codex: [{ id: "gpt-6.2-astra", efforts: E }, { id: "gpt-6.2-sol", efforts: E }, { id: "gpt-6-luna", efforts: E }] };
+    const auto = new Fake(4);
+    const r = await service(auto).plan(request(RACE, { toolModels }));
+    expect(r.effort).toBe("xhigh");
+    expect(auto.calls.map((c) => c.effort)).toEqual(["medium", "xhigh"]);
+    const open = new Fake(4);
+    await service(open).plan(request(RACE, { toolModels, planner: { ...planner, model: "gpt-6.2-sol", effort: null } }));
+    expect(open.calls.map((c) => [c.model, c.effort])).toEqual([["gpt-6.2-sol", "xhigh"]]);
+    const chosen = new Fake(4);
+    await service(chosen).plan(request(RACE, { toolModels, planner: { ...planner, model: "gpt-6.2-sol", effort: "medium" } }));
+    expect(chosen.calls.map((c) => [c.model, c.effort])).toEqual([["gpt-6.2-sol", "medium"]]);
+  });
 });

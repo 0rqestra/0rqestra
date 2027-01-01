@@ -42,6 +42,9 @@ export interface RoutingTask {
   agentic?: boolean;
   // Commercial automatic routing: quality first, proportional reasoning, cost second.
   qualityFirst?: boolean;
+  // The call writes a plan (chat plan, the Lead's plan, the team Planner): substantial work gets at least "high"
+  // reasoning, exceptionally complex work "xhigh", whatever the AI company (planningEffortFloor).
+  planning?: boolean;
 }
 
 export interface RouteAssessment {
@@ -354,6 +357,25 @@ const EFFORT_OUTPUT: Record<string, number> = { none: 1, minimal: 1.1, low: 1.4,
 // Levels tried, from least to most. "max" only when the task needs more than xhigh gives.
 export const EFFORT_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+// Planning sets the direction every later step follows, and a weak plan cannot be repaired by the builders. So a plan
+// for substantial work (score 2 or more, which a build usually reaches) reasons at least at "high", and one for
+// exceptionally complex work (the frontier score, or the advisor's 5 of 5) at "xhigh". Small plans keep the cheapest
+// level that is enough. The same for every AI company.
+export function planningEffortFloor(assessment: { score: number; advice?: ComplexityAdvice | null | undefined }): string | null {
+  if (assessment.score >= FRONTIER_SCORE || assessment.advice?.level === 5) return "xhigh";
+  return assessment.score >= 2 ? "high" : null;
+}
+
+// The reasoning level a plan should use on a model offering these levels: the floor, or the model's highest level when
+// it offers none that high (a model without levels keeps null). Never lowers the level it already has.
+export function planningEffort(efforts: readonly string[] | undefined, floor: string | null, effort: string | null): string | null {
+  const offered = EFFORT_ORDER.filter((e) => (efforts ?? []).includes(e));
+  if (!floor || !offered.length) return effort;
+  const at = EFFORT_ORDER.indexOf(floor);
+  const target = offered.find((e) => EFFORT_ORDER.indexOf(e) >= at) ?? offered[offered.length - 1]!;
+  return effort && EFFORT_ORDER.indexOf(effort) >= EFFORT_ORDER.indexOf(target) ? effort : target;
+}
+
 function effortOptions(candidate: RoutingCandidate): (string | null)[] {
   const offered = (candidate.efforts ?? []).filter((e) => EFFORT_ORDER.includes(e));
   if (!offered.length) return [null];
@@ -549,13 +571,24 @@ export class IntelligentRouter {
     const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
     const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
       task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
+    // A quick rating may lower which model plans, but not how carefully: the floor takes the higher of it and the rules.
+    const planFloor = task.planning ? planningEffortFloor({ score: Math.max(assessment.score, options.assessment ? assessTask(task).score : 0), advice: assessment.advice }) : null;
     const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && (frontier || !FRONTIER_ONLY.has(candidate.model)) && !(options.noRetention && candidate.retentionDays) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
+    // A plan does not go to a model whose levels all stay below the planning floor while another model reaches it (a
+    // cheaper model at its top level must not undercut the floor). A model without levels is not judged by them.
+    const floorIndex = planFloor ? EFFORT_ORDER.indexOf(planFloor) : -1;
+    const levels = (c: RoutingCandidate) => (c.efforts ?? []).filter((e) => EFFORT_ORDER.includes(e)).map((e) => EFFORT_ORDER.indexOf(e));
+    const reachesFloor = (c: RoutingCandidate) => levels(c).some((at) => at >= floorIndex);
+    const planned = floorIndex >= 0 && viable.some(reachesFloor) ? viable.filter((c) => !levels(c).length || reachesFloor(c)) : viable;
     const options2: (RoutingChoice & { relative: number })[] = [];
-    for (const candidate of viable) {
+    for (const candidate of planned) {
       const stats = this.telemetry.profile(candidate.provider, candidate.model, assessment.taskType);
       const base = baseQuality(candidate, assessment, task) + learned(stats) + ([...required].some((ability) => (candidate.preferredAbilities ?? []).includes(ability)) ? 0.3 : 0);
+      // A plan's floor on this model: the planning level, or its highest level when it offers none that high.
+      const planAt = EFFORT_ORDER.indexOf(planningEffort(candidate.efforts, planFloor, null) ?? "");
+      const floorAt = Math.max(minAt, planAt);
       for (const effort of effortOptions(candidate)) {
-        if (effort && minAt >= 0 && EFFORT_ORDER.indexOf(effort) < minAt && (candidate.efforts ?? []).some((e) => EFFORT_ORDER.indexOf(e) >= minAt)) continue;
+        if (effort && floorAt >= 0 && EFFORT_ORDER.indexOf(effort) < floorAt && (candidate.efforts ?? []).some((e) => EFFORT_ORDER.indexOf(e) >= floorAt)) continue;
         // "max" only when nothing lower on this model is expected to be enough.
         const quality = Math.min(5, base + (effort ? EFFORT_QUALITY[effort] ?? 0 : 0));
         const cost = estimatedCost(task, assessment, candidate, effort);
