@@ -204,6 +204,7 @@ modules.oneTab = compile('one-tab.mjs', plain);
 modules.spaces = compile('spaces.mjs', plain);
 modules.chatActivity = compile('activity.mjs', plain);
 modules.chatScheduler = compile('scheduler.mjs', plain);
+modules.chatTabs = compile('chat-tabs.mjs', plain);
 modules.chatTabsUI = compile('ChatTabs.jsx', jsx);
 modules.activityCenterUI = compile('ActivityCenter.jsx', jsx);
 modules.errorGuard = compile('ErrorGuard.jsx', jsx);
@@ -232,7 +233,7 @@ const aliases = {
   './attach-limits.mjs': 'attachLimits',
   './find-in-chat.mjs': 'findInChat', './FindBar.jsx': 'findBarUI',
   './chat-copy.mjs': 'chatCopy',
-  './spaces.mjs': 'spaces', './activity.mjs': 'chatActivity', './scheduler.mjs': 'chatScheduler', './ChatTabs.jsx': 'chatTabsUI', './ActivityCenter.jsx': 'activityCenterUI',
+  './spaces.mjs': 'spaces', './activity.mjs': 'chatActivity', './scheduler.mjs': 'chatScheduler', './ChatTabs.jsx': 'chatTabsUI', './chat-tabs.mjs': 'chatTabs', './ActivityCenter.jsx': 'activityCenterUI',
   './EmptyTeams.jsx': 'emptyTeamsUI',
   './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
