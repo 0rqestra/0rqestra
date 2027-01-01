@@ -473,6 +473,21 @@ const STRICT_PLAN = [
 export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string; library?: string; libraryFiles?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
+// Whether the Manager's prompt carries the planning instructions (a project with a team, even an empty one): the same
+// check for the strict Manager (managerPrompt) and the older prompt (promptBlocks). Words that look like a request to
+// see something never take the planning away in a project (VISUAL_IN_PROJECT).
+export function planningPrompt(text: string, history: ChatTurn[], team: TeamMember[] | undefined, mode: "auto" | "plan", strict: boolean): boolean {
+  if (!team) return false;
+  return mode === "plan" || wantsTeamWork(text, history, true) || (strict && isSpecialistWork(text));
+}
+
+// Whether this call writes a plan itself: it has the planning instructions and no working Planner takes the plan over
+// (HANDOFF). The chat routes such a call as planning before it is sent (chat-service.ts), so the plan gets a strong model
+// at the planning floor in the first call, not only after a PLAN_NEEDED answer.
+export function willPlan(text: string, history: ChatTurn[], team: TeamMember[] | undefined, mode: "auto" | "plan", strict: boolean): boolean {
+  return planningPrompt(text, history, team, mode, strict) && !hasWorkingPlanner(team ?? []);
+}
+
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
 export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
   return managerPrompt(history, text, team, teamNow, mode, memory, manager, extra).parts;
@@ -484,7 +499,7 @@ function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], te
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
   // A project with a team: words that look like a request to see something never take the planning away (VISUAL_IN_PROJECT).
-  const plan = mode === "plan" || wantsTeamWork(text, history, true) || isSpecialistWork(text);
+  const plan = planningPrompt(text, history, team, mode, true);
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual, true) : "";
   const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
@@ -554,7 +569,7 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
     // Words that look like a request to see something never take the planning away in a project (VISUAL_IN_PROJECT).
-    const plan = mode === "plan" || wantsTeamWork(text, history, true) || (strict && isSpecialistWork(text));
+    const plan = planningPrompt(text, history, team, mode, strict);
     parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }

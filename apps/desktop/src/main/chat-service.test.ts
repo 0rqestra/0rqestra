@@ -235,9 +235,10 @@ describe("Auto picks the model", () => {
       await new Promise<void>((resolve) => service.start({ ...valid, provider: "codex", history: [], text: RACE, ...more }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
       return asked;
     };
-    // Auto: the reply is routed cheaply, the plan of the racing game reasons at xhigh.
+    // Auto: the reply to strong work reasons at least at high (quality first, every AI company), the plan of the racing
+    // game at xhigh.
     const auto = await run({ model: "auto" });
-    expect(auto[0]!.effort).toBe("low");
+    expect(auto[0]!.effort).toBe("high");
     expect(auto[1]!.effort).toBe("xhigh");
     // The person's model with the level left open: the plan is raised to the floor on that model.
     expect((await run({ model: "gpt-6.2-sol", effort: null }))[1]).toEqual({ model: "gpt-6.2-sol", effort: "xhigh" });
@@ -395,9 +396,10 @@ describe("Auto picks the tool", () => {
     await service.providers(true);
     const events: unknown[] = [];
     await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Varför kraschar min python-funktion?" }, (_id, e) => { events.push(e); if (e.type === "completed") resolve(); }));
-    // A diagnostic question: Codex, with the strongest model this subscription offers.
-    expect(events[0]).toMatchObject({ type: "routed", provider: "codex", model: "gpt-6.2-sol", reason: expect.stringContaining("code work") });
-    expect(used).toEqual(["codex:gpt-6.2-sol"]);
+    // A diagnostic question of ordinary difficulty: code is one of Claude's strengths too, so Sonnet is expected to be
+    // enough and uses less of a subscription than GPT-6.2 Sol (it went to Codex only while Claude was marked down for code).
+    expect(events[0]).toMatchObject({ type: "routed", provider: "claude", model: "sonnet", reason: expect.stringContaining("code work") });
+    expect(used).toEqual(["claude:sonnet"]);
   });
 
   it("answers with Orqestra AI while the switch for metered API keys is off, and still refuses a metered key", async () => {
@@ -1391,5 +1393,120 @@ describe("Chats: a product to build goes to a project", () => {
     const { buildPrompt } = await import("./providers/history.js");
     const { PROJECT_NEEDED } = await import("./visual-format.js");
     expect(buildPrompt([], "Gör en liten grej åt mig")).toContain(PROJECT_NEEDED);
+  });
+});
+
+// G2 (docs/ai-arkitektur-rotorsaker.md): in a project with a team, a build request gets the planning instructions in its
+// very first call, and the Manager plans there and then. That call must be routed as planning: a strong model at the
+// planning floor, whether Auto or the Lead chooses, on Codex and on Claude, and for the automatic replan too. The fake
+// Manager here plans as soon as its prompt holds the planning instructions, as a real one does (before, the only test
+// of the floor had no team and a fake that always answered PLAN_NEEDED first, a path a build request never takes).
+describe("the first call that plans is routed as planning", () => {
+  const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+  const CODEX_E = ["low", "medium", "high", "xhigh"];
+  const CODEX_MODELS = [{ id: "gpt-6.2-astra", efforts: CODEX_E }, { id: "gpt-6.2-sol", efforts: CODEX_E }, { id: "gpt-6-luna", efforts: CODEX_E }].map((m) => ({ ...m, label: m.id, isDefault: false }));
+  const STRONG = new Set(["gpt-6.2-astra", "gpt-6.2-sol", "opus"]);
+  const HIGH = ["high", "xhigh", "max"];
+  type Asked = { provider: string; model: string | null; effort: string | null; plans: boolean; planMode: boolean };
+  async function send(tools: ("claude" | "codex")[], more: Record<string, unknown> = {}) {
+    const { ChatService } = await import("./chat-service.js");
+    const { CLAUDE_MODELS } = await import("./providers/claude-code.js");
+    const { buildPrompt } = await import("./providers/history.js");
+    const asked: Asked[] = [];
+    const make = (id: "claude" | "codex") => ({
+      id,
+      status: async () => tools.includes(id)
+        ? { provider: id, name: id, installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: id === "claude" ? CLAUDE_MODELS : CODEX_MODELS, limits: [], problem: null }
+        : { provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not installed" },
+      chat: (r: ChatRequest) => {
+        const prompt = buildPrompt(r.history, r.text, r.team, r.teamNow, r.planMode ? "plan" : "auto", r.memory ?? [], r.manager, Boolean(r.coordinatorOnly), r);
+        const plans = prompt.includes("<orqestra-plan>");
+        asked.push({ provider: id, model: r.model, effort: r.effort, plans, planMode: Boolean(r.planMode) });
+        const text = plans ? "Here is the plan.\n<orqestra-plan>\n{\"goal\":\"Racing\",\"tasks\":[]}\n</orqestra-plan>" : prompt.includes(PLAN_NEEDED) ? PLAN_NEEDED : "Sure.";
+        return { events: (async function* () { yield { type: "completed", text, usage: null, limits: [] } as ChatEvent; })(), stop() {} };
+      },
+    });
+    const service = new ChatService({ claude: make("claude"), codex: make("codex") } as never, () => "/tmp");
+    await service.providers(true);
+    const events: ChatEvent[] = [];
+    const team = tools.map((tool, i) => ({ name: `Dev ${i}`, role: "Builder", ready: true, tool }));
+    await new Promise<void>((resolve) => service.start({ ...valid, requestId: `req-plan-${Math.random().toString(36).slice(2, 10)}`, provider: "auto", model: "auto", effort: null, history: [], text: RACE, team, ...more }, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") resolve(); }));
+    const routes = events.filter((e): e is Extract<ChatEvent, { type: "route" }> => e.type === "route").map((e) => e.route);
+    return { asked, events, route: routes.at(-1) };
+  }
+  const expectOneStrongPlan = (r: Awaited<ReturnType<typeof send>>, provider?: string) => {
+    expect(r.asked).toHaveLength(1);
+    expect(r.asked[0]!.plans).toBe(true);
+    expect(STRONG.has(r.asked[0]!.model ?? "")).toBe(true);
+    expect(HIGH).toContain(r.asked[0]!.effort);
+    if (provider) expect(r.asked[0]!.provider).toBe(provider);
+    // The label under the reply names the call that planned, with its level.
+    expect(r.route).toMatchObject({ provider: r.asked[0]!.provider, model: r.asked[0]!.model, effort: r.asked[0]!.effort });
+    expect(r.events.at(-1)).toMatchObject({ type: "completed", calls: [expect.objectContaining({ model: r.asked[0]!.model, effort: r.asked[0]!.effort })] });
+  };
+
+  it("Codex only: the Lead plans the racing game in one call, on a strong model at xhigh", async () => {
+    const r = await send(["codex"]);
+    expectOneStrongPlan(r, "codex");
+    expect(r.asked[0]!.effort).toBe("xhigh");
+    expect(r.route?.lead).toMatchObject({ change: "chosen", answeredBy: "lead" });
+  });
+
+  it("Claude only: Opus plans, with a level (Claude Code's --effort), at the planning floor", async () => {
+    const r = await send(["claude"]);
+    expectOneStrongPlan(r, "claude");
+    expect(r.asked[0]).toMatchObject({ model: "opus", effort: "xhigh" });
+  });
+
+  it("both tools: the plan goes to a strong model at the planning floor, whichever company", async () => {
+    const r = await send(["claude", "codex"]);
+    expectOneStrongPlan(r);
+    expect(r.asked[0]!.effort).toBe("xhigh");
+  });
+
+  it("a stored Lead on a low level plans at the floor; a weak stored Lead hands the plan over", async () => {
+    const kept = await send(["codex"], { lead: { provider: "codex", model: "gpt-6.2-astra", effort: "low", taskType: "code", since: 1 } });
+    expectOneStrongPlan(kept, "codex");
+    expect(kept.asked[0]).toMatchObject({ model: "gpt-6.2-astra", effort: "xhigh" });
+    expect(kept.route?.lead).toMatchObject({ change: "kept" });
+    const weak = await send(["codex"], { lead: { provider: "codex", model: "gpt-6-luna", effort: "low", taskType: "code", since: 1 } });
+    expectOneStrongPlan(weak, "codex");
+    expect(weak.route?.lead).toMatchObject({ change: "handover", from: { model: "gpt-6-luna" } });
+  });
+
+  it("the automatic replan of an unfinished build plans at the floor too", async () => {
+    // @ts-expect-error The window's code is plain JavaScript.
+    const { replanMessage } = await import("../ui/live-chat.mjs");
+    const run = { goal: RACE, status: "failed", summary: "2 of 5 tasks done.", files: [{ path: "index.html" }, { path: "src/physics.js" }], tasks: [
+      { id: "t1", title: "Car physics", role: "Developer", status: "done", files: [{ path: "src/physics.js" }] },
+      { id: "t2", title: "Terrain and tracks", role: "Developer", status: "failed", note: "The review found broken collisions", files: [] },
+      { id: "t3", title: "AI opponents", role: "Developer", status: "failed", note: "No changes", files: [] },
+    ] };
+    for (const tools of [["codex"], ["claude"]] as const) {
+      const r = await send([...tools], { text: replanMessage(run), auto: "replan" });
+      expectOneStrongPlan(r, tools[0]);
+    }
+  });
+
+  it("a person's model with the level left open is raised to the floor; a level they chose is kept", async () => {
+    const open = await send(["codex"], { provider: "codex", model: "gpt-6.2-sol", effort: null });
+    expect(open.asked).toEqual([expect.objectContaining({ model: "gpt-6.2-sol", effort: "xhigh", plans: true })]);
+    const chosen = await send(["codex"], { provider: "codex", model: "gpt-6.2-sol", effort: "medium" });
+    expect(chosen.asked).toEqual([expect.objectContaining({ model: "gpt-6.2-sol", effort: "medium", plans: true })]);
+  });
+
+  it("a question in the same project is not planning: it stays on a light model and a low level", async () => {
+    // (This fake asks for the planning instructions whenever it may, so only the first call is the question's.)
+    const r = await send(["codex"], { text: "Vad gör granskaren?" });
+    expect(r.asked[0]).toMatchObject({ plans: false, model: "gpt-6-luna", effort: "low" });
+  });
+
+  it("the plan-needed path still works, and its label names the plan's model and level", async () => {
+    // Words that do not look like work: no planning in the first call, so the Manager asks for it.
+    const r = await send(["codex"], { text: "Hmm, the racing game we talked about, with every track and opponent" });
+    expect(r.asked.map((a) => a.planMode)).toEqual([false, true]);
+    expect(r.asked[0]!.plans).toBe(false);
+    expect(r.asked[1]!.plans).toBe(true);
+    expect(r.route).toMatchObject({ model: r.asked[1]!.model, effort: r.asked[1]!.effort });
   });
 });

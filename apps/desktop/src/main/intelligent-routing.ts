@@ -239,10 +239,20 @@ function taskTypeOf(text: string): RoutingTaskType {
   return "chat";
 }
 
-// Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more, at most 4.6.
+// Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more up to 4.5 at 2.5; above that
+// it keeps growing with the difficulty and ambition (3: 4.8, the frontier score 3.5 and up: 4.9), so the hardest work
+// asks for the best a model offers instead of stopping at the same bar as moderate work (docs/ai-arkitektur-rotorsaker.md, G3).
 // The least quality for a reply with a visual block (the block must be well-formed and right).
 export const VISUAL_QUALITY = 3.7;
-const qualityForScore = (score: number) => Math.min(4.6, 2.5 + 0.8 * Math.max(0, score));
+export const qualityForScore = (score: number) => {
+  const s = Math.max(0, score);
+  return s <= 2.5 ? 2.5 + 0.8 * s : Math.min(4.9, 4.5 + 0.6 * (s - 2.5));
+};
+// The least reasoning level for strong work, for every AI (subscriptions included): quality first for builds. Simple
+// work (score below 2) keeps the cheapest level that is enough.
+export function strongWorkEffort(score: number): string | null {
+  return score >= 2.5 ? "high" : score >= 2 ? "medium" : null;
+}
 
 // A message that leans on the conversation ("continue", "do the same for B", "why?") is judged with it; a message that
 // stands on its own ("What is 7 · 8?") is judged by itself, so a quick question after hard work stays quick.
@@ -340,7 +350,7 @@ function certaintyOf(task: RoutingTask, score: number, reasons: string[]): "clea
 export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvice | null): RouteAssessment {
   if (!advice || !Number.isFinite(advice.level)) return { ...rules, advice: null };
   const level = Math.max(1, Math.min(5, Math.round(advice.level)));
-  // 1 → 0, 2 → 0.5, 3 → 1.5, 4 → 2.5, 5 → 3 (quality 2.5, 2.9, 3.7, 4.5, 4.6).
+  // 1 → 0, 2 → 0.5, 3 → 1.5, 4 → 2.5, 5 → 3 (quality 2.5, 2.9, 3.7, 4.5, 4.8).
   const advised = [0, 0.5, 1.5, 2.5, 3][level - 1]!;
   const score = Math.max(advised, rules.score - 1, rules.reasons.includes("proof or derivation requires full reasoning") ? 2.5 : 0);
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
@@ -547,6 +557,9 @@ export interface ChooseOptions {
   minEffort?: string | null;
   // The customer's data rules forbid retention: models whose AI company must keep requests are left out.
   noRetention?: boolean;
+  // A short judging step (rating the work, comparing how strong models are at their medium level): the strong-work
+  // level (strongWorkEffort) does not apply, so each model keeps every level it offers.
+  judgeOnly?: boolean;
 }
 
 export class IntelligentRouter {
@@ -569,8 +582,9 @@ export class IntelligentRouter {
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
     const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
+    const strongAt = options.judgeOnly ? null : strongWorkEffort(assessment.score);
     const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
-      task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
+      strongAt ? EFFORT_ORDER.indexOf(strongAt) : -1);
     // A quick rating may lower which model plans, but not how carefully: the floor takes the higher of it and the rules.
     const planFloor = task.planning ? planningEffortFloor({ score: Math.max(assessment.score, options.assessment ? assessTask(task).score : 0), advice: assessment.advice }) : null;
     const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && (frontier || !FRONTIER_ONLY.has(candidate.model)) && !(options.noRetention && candidate.retentionDays) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
