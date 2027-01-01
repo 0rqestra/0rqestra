@@ -387,7 +387,7 @@ function RunDone({ run, rest, published }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onFinish, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null, published = false }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onFinish, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null, published = false, onExportReport = null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
@@ -463,7 +463,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}
       {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}
       <RunWho run={run} />
-      <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
+      <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}{/* One JSON file with the plan, every call, the reviews and the checks (run-report.mjs), paths and keys taken out. */}{onExportReport && !running && <button type="button" className="show-more" title="Save this run as one JSON file: the plan, every call with its model, level, tokens and time, the reviews and what was checked. Paths and keys are taken out." onClick={onExportReport}>Export run report</button>}</div>
         </div>
       </details>
       </div>

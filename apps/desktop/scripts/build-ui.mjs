@@ -198,6 +198,7 @@ modules.hostedStageUI = compile('HostedStage.jsx', jsx);
 modules.verifiedDelivery = compile('verified-delivery.mjs', plain);
 modules.verifiedWatch = compile('verified-delivery-watch.mjs', plain);
 modules.verifiedHook = compile('verified-delivery-hook.mjs', plain);
+modules.runReport = compile('run-report.mjs', plain);
 modules.hostedStageText = compile('hosted-stage.mjs', plain);
 modules.previewMenu = compile('preview-menu.mjs', plain);
 modules.publishUI = compile('PublishMenu.jsx', jsx);
@@ -237,7 +238,7 @@ const aliases = {
   './chat-copy.mjs': 'chatCopy',
   './spaces.mjs': 'spaces', './activity.mjs': 'chatActivity', './scheduler.mjs': 'chatScheduler', './ChatTabs.jsx': 'chatTabsUI', './chat-tabs.mjs': 'chatTabs', './ActivityCenter.jsx': 'activityCenterUI',
   './EmptyTeams.jsx': 'emptyTeamsUI',
-  './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook',
+  './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook', './run-report.mjs': 'runReport',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
