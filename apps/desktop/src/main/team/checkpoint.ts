@@ -41,6 +41,10 @@ export interface TaskCheckpoint {
   // The reviewer's (or the app's) last findings, still to fix.
   findings: string[];
   summary: string | null;
+  // What the last agent reported as still open (its brief's "unresolved"), and why the last agent stopped working on the
+  // task (a usage limit, a failure, a stop): what whoever takes the task over is told. Missing in older checkpoints.
+  unresolved?: string[];
+  why?: string | null;
   switches: AgentSwitch[];
   updatedAt: string;
   // Answers not written yet (runner.ts), with what each was built on (version null: there was no file), so a retry, also
@@ -157,6 +161,7 @@ export function makeCheckpoint(task: PlanTask, patch: Partial<TaskCheckpoint>, p
   return {
     ...next,
     decisions: list(next.decisions), completed: list(next.completed), pending: list(next.pending),
+    ...(next.unresolved ? { unresolved: list(next.unresolved, 10, 400) } : {}), ...(next.why ? { why: clip(next.why, 300) } : {}),
     files: list(next.files, 50), findings: list(next.findings, MAX_ITEMS, MAX_FINDING), switches: next.switches.slice(-10),
     // Kept whole or not at all, within a limit: a cut file would be worse than none.
     ...(next.proposals && next.proposals.reduce((n, p) => n + p.content.length + (p.base?.length ?? 0), 0) > MAX_PROPOSAL_CHARS ? { proposals: undefined } : {}),
@@ -164,26 +169,107 @@ export function makeCheckpoint(task: PlanTask, patch: Partial<TaskCheckpoint>, p
   };
 }
 
-// The compact text a backup agent (or the same task after a restart) gets with its handoff. Files are
-// named, not included: the worker prompt already carries the latest valid versions it needs to fix.
-export function checkpointPrompt(cp: TaskCheckpoint): string {
-  const section = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((i) => `- ${i}`)] : []);
-  const last = cp.switches.at(-1);
+// Whether a task's checkpoint holds anything another agent would have to be told to continue it: files, findings,
+// drafts not written yet, what is still open, or steps done (an agent's decisions come with one of those). A task
+// that never got that far starts as planned.
+export function hasProgress(cp: TaskCheckpoint | undefined): cp is TaskCheckpoint {
+  return Boolean(cp && (cp.files.length || cp.findings.length || cp.completed.length || cp.summary || cp.proposals?.length || cp.unresolved?.length));
+}
+
+// Who hands a task over to whom, and why: the header of the note the next agent gets.
+export interface Handover { from: string; to: string; reason: string | null }
+
+// At most this much of the drafts not written yet is shown whole to the agent that takes over; the rest is named.
+const MAX_DRAFT_CHARS = 16_000;
+// A note stays within this size (findings are sent whole as the task's problems anyway).
+const MAX_NOTE_CHARS = 24_000;
+
+const section = (title: string, items: string[]) => (items.length ? [`${title}:`, ...items.map((i) => `- ${i}`)] : []);
+const bounded = (text: string, max = MAX_NOTE_CHARS) => (text.length > max ? `${text.slice(0, max - 40)}\n[... the rest is cut to fit ...]` : text);
+
+// What a task's checkpoint says was done, decided, found and left open, for whoever continues it. Drafts the earlier
+// agent delivered whole but that are not written yet (the rest of its answer was missing) are shown, within a limit,
+// so what is added fits what is already there. sameRun: false for a new run, which does not add them on its own.
+function progressLines(cp: TaskCheckpoint, draftRoom = MAX_DRAFT_CHARS, sameRun = true): string[] {
+  const kept = (cp.proposals ?? []).filter((p) => p.kept);
+  let room = draftRoom;
+  const shown = kept.filter((p) => (room -= p.content.length) >= 0);
+  const named = kept.filter((p) => !shown.includes(p)).map((p) => p.path);
   return [
-    "## Checkpoint: continue from here",
-    last ? `${last.fromName} stopped (${last.reason}). You continue the same task from its last saved step; do not start over.` : "This task was interrupted. Continue from its last saved step; do not start over.",
-    `Task: ${cp.title} (${cp.role})`,
-    `Goal: ${cp.goal}`,
-    ...section("Acceptance criteria", cp.acceptance),
     ...section("Decisions already made", cp.decisions),
     ...section("Completed", cp.completed),
     ...section("Still to do", cp.pending),
+    ...section("Reported still open by the earlier agent", cp.unresolved ?? []),
     ...section("Latest valid files (in the project; ask for one if you need its contents)", cp.files),
     // Short here: a task taken up again is sent the findings whole as its problems.
     ...section("Review findings to fix", cp.findings.map((f) => clip(f))),
     cp.summary ? `Last summary: ${cp.summary}` : "",
+    ...(shown.length ? [sameRun ? "Drafts already received whole but not written yet (kept: they are added to your answer unless you send the file again, so what you add must fit them):" : "Drafts it delivered whole but that were never written or checked (use what is right in them; deliver every file of yours whole):", ...shown.map((p) => `--- ${p.path} (draft) ---\n${p.content}`)] : []),
+    ...(named.length ? [`More drafts${sameRun ? " kept the same way" : ""} (too long to show here): ${named.join(", ")}`] : []),
+  ].filter(Boolean);
+}
+
+// The compact text a backup agent, or any agent or AI that takes a task over from another (or the same task after a
+// restart), gets with its handoff. Files that passed the checks are named, not included: the worker prompt already
+// carries the latest valid versions it needs to fix. handover: who takes it over from whom and why, when the runner
+// knows (a switch the checkpoint did not record: another AI in the pool, a stand-in after a failure, a retry).
+export function checkpointPrompt(cp: TaskCheckpoint, handover: Handover | null = null): string {
+  const last = cp.switches.at(-1);
+  const why = (handover ? handover.reason ?? cp.why : last?.reason ?? cp.why)?.replace(/[.\s]+$/, "") ?? null;
+  const head = handover
+    ? `${handover.to} takes this task over from ${handover.from}${why ? ` (${why})` : ""}. Continue from its last saved step; do not start over.`
+    : last ? `${last.fromName} stopped (${last.reason}). You continue the same task from its last saved step; do not start over.`
+    : cp.agentName && why ? `${cp.agentName} stopped (${why}). Continue from its last saved step; do not start over.`
+    : "This task was interrupted. Continue from its last saved step; do not start over.";
+  return bounded([
+    "## Checkpoint: continue from here",
+    head,
+    `Task: ${cp.title} (${cp.role})`,
+    `Goal: ${cp.goal}`,
+    ...section("Acceptance criteria", cp.acceptance),
+    ...progressLines(cp),
     "Anything an earlier agent wrote after the last saved step was not checked and is not part of the result.",
-  ].filter(Boolean).join("\n");
+  ].join("\n"));
+}
+
+// What an unfinished task had done, as a brief for the run card and the Manager's next turn (return-brief.ts): built
+// in code from the checkpoint, never by a model, and marked as not given by an agent. So a new round the Manager plans
+// after a pause or a failure builds on it instead of starting the part over.
+export function handoverBrief(cp: TaskCheckpoint, why: string | null): ReturnBrief {
+  const drafts = (cp.proposals ?? []).map((p) => p.path);
+  const done = cp.completed.length ? ` Done so far: ${cp.completed.slice(-3).join(" ")}` : cp.summary ? ` Last result: ${cp.summary}` : "";
+  return {
+    taskId: cp.taskId,
+    summary: clip(`Not finished${why ? ` (${why.replace(/[.\s]+$/, "")})` : ""}.${done}`, 400),
+    decisions: cp.decisions.slice(0, 10),
+    findings: cp.findings.slice(0, 10).map((f, i) => ({ id: `${cp.taskId}.open${i + 1}`, title: clip(f.replace(/\s+/g, " "), 160), detail: clip(f, 1500), for: ["all"] })),
+    evidence: cp.files.slice(0, 20),
+    verified: [],
+    unresolved: [...(cp.unresolved ?? []), ...(drafts.length ? [`Drafts not written yet: ${drafts.join(", ")}`] : [])].slice(0, 10),
+    given: false,
+  };
+}
+
+// Unfinished work of an earlier run in the same project (runner.ts unfinished), offered to a new round's tasks that
+// write the same files (the Manager's next round after a pause or a failure).
+export interface EarlierWork { title: string; role: string; status: string; deliverables: string[]; checkpoint: TaskCheckpoint }
+
+// The files an earlier task worked on: what it was to deliver, what it wrote, and its drafts.
+export const earlierFiles = (w: EarlierWork): string[] => [...w.deliverables, ...w.checkpoint.files, ...(w.checkpoint.proposals ?? []).map((p) => p.path)];
+
+// The note a new round's task gets about the earlier work on its files, one section per earlier task, bounded.
+export function earlierWorkNote(items: EarlierWork[]): string | null {
+  if (!items.length) return null;
+  const room = Math.floor(MAX_DRAFT_CHARS / items.length);
+  return bounded([
+    "## Earlier work on these files: build on it",
+    "An earlier run did not finish the work below. Continue from what it did and fix what it found; do not start over, and do not reopen its decisions without a reason. Its drafts were never checked, and the files may have changed since: build on the current files.",
+    ...items.flatMap((w) => [
+      `### "${w.title}" (${w.role}), ${w.status}${w.checkpoint.why ? `: ${w.checkpoint.why}` : ""}`,
+      ...(w.checkpoint.agentName ? [`Last worked on by ${w.checkpoint.agentName}.`] : []),
+      ...progressLines(w.checkpoint, room, false),
+    ]),
+  ].join("\n"));
 }
 
 // Run checkpoints on disk, one JSON file per run, written atomically. Old ones are pruned.

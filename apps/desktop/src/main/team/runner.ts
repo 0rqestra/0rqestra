@@ -36,7 +36,7 @@ import { baseOf, FileBases, textBase, type Base } from "./file-bases";
 import { conflictText, merge3 } from "./merge";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { RequestWatch, ResponseTimes, silenceLimit, type Activity, type WatchEnd } from "./watchdog";
-import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type ConnectAttempt, type RunState, type TaskCheckpoint } from "./checkpoint";
+import { checkpointPrompt, earlierFiles, earlierWorkNote, handoverBrief, hasProgress, makeCheckpoint, type CheckpointStep, type ConnectAttempt, type EarlierWork, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, failureAction, mayAttempt, startOrder, teamSignature, type DecisionRequest } from "./orchestration";
@@ -264,6 +264,9 @@ export interface RunOptions {
   // A run saved before the app restarted: finished tasks keep their output, the others continue
   // from their checkpoints when retried.
   restore?: RunState;
+  // Unfinished work of the project's previous run (its unfinished()): a task of this run that writes the same files
+  // gets what that work did, decided and found (the Manager's next round after a pause or a failure).
+  earlier?: EarlierWork[];
   // Repository navigation with Graphify for discovery tasks (graph.ts). Absent: never used.
   graph?: GraphProvider | null;
   // How much each tool's subscription has left (percent), so a task starts on the agent with room.
@@ -863,6 +866,29 @@ export class TeamRun {
     return cp;
   }
 
+  // The decisions and open points an answer's brief gives, added to the task's checkpoint (an answer that is only part of
+  // the delivery is kept, and whoever continues it must know what it decided).
+  private answerNotes(task: PlanTask, text: string): Partial<TaskCheckpoint> {
+    const brief = parseBrief(text, task.id, this.o.plan.tasks.map((t) => t.id));
+    const cp = this.checkpoints.get(task.id);
+    return brief ? { decisions: [...(cp?.decisions ?? []), ...brief.decisions], unresolved: [...(cp?.unresolved ?? []), ...brief.unresolved] } : {};
+  }
+
+  // The earlier run's unfinished work on the files this task writes, as a note for its agent (checkpoint.ts).
+  private earlierNoteFor(task: PlanTask): string | null {
+    const mine = new Set(task.deliverables.map((d) => d.toLowerCase()));
+    return earlierWorkNote((this.o.earlier ?? []).filter((w) => earlierFiles(w).some((f) => mine.has(f.toLowerCase()))));
+  }
+
+  // This run's unfinished tasks that had work done, for the project's next run (RunOptions.earlier).
+  unfinished(): EarlierWork[] {
+    return this.o.plan.tasks.flatMap((t) => {
+      const status = this.status.get(t.id) ?? "";
+      const cp = this.checkpoints.get(t.id);
+      return ["blocked", "failed", "stopped"].includes(status) && hasProgress(cp) ? [{ title: t.title, role: t.role, status, deliverables: t.deliverables, checkpoint: cp }] : [];
+    });
+  }
+
   // What a delivered task is sent back with. Saved with its checkpoint too, so its author is still told after a restart.
   private carryBack(task: PlanTask, problems: string[], files: { path: string; content: string }[]): void {
     this.carry.set(task.id, { problems, files });
@@ -958,6 +984,15 @@ export class TeamRun {
     if (status === "reviewing") this.advanced.add(`${task.id}:delivered`);
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
+    // Unfinished with work done: why it stopped is kept with its checkpoint (for whoever takes it over), and what it had
+    // done goes to the window as its brief, so the Manager's next round builds on it (checkpoint.ts handoverBrief).
+    const saved = this.checkpoints.get(task.id);
+    if (["blocked", "failed", "stopped"].includes(status) && hasProgress(saved)) {
+      const why = reason?.title ?? note ?? (status === "stopped" ? "Stopped before it finished." : null);
+      const cp = makeCheckpoint(task, { why }, saved);
+      this.checkpoints.set(task.id, cp);
+      this.o.emit({ type: "brief", taskId: task.id, brief: handoverBrief(cp, why) });
+    }
     const tool = agentId && ["working", "done", "unverified"].includes(status) ? this.toolNow.get(task.id) : undefined;
     const actor = agentId ? this.team().find((member) => member.id === agentId) : undefined;
     this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(actor ? { agentName: actor.name, agentRole: actor.role } : {}), ...(note ? { note } : {}), ...(reason ? { reason } : {}), ...(tool ? { tool } : {}) });
@@ -1903,6 +1938,10 @@ The user answered: ${q.answer}`);
     // A task continued from a checkpoint (after a switch or a restart) gets it with its handoff.
     let resumeNote: string | null = this.resumed.has(task.id) || pinned ? checkpointPrompt(this.checkpoints.get(task.id)!) : null;
     this.resumed.delete(task.id);
+    // Unfinished work of the project's previous run on the same files (the Manager's next round): built on, not redone.
+    const earlierNote = this.earlierNoteFor(task);
+    // Why the task changes hands at the next attempt, when the runner knows (see the takeover note below).
+    let handoverWhy: string | null = null;
     // Agents this task already went to after a usage limit, so it never switches back and forth.
     const tried = new Set<string>();
     const primary = workers[0]!;
@@ -1933,6 +1972,7 @@ The user answered: ${q.answer}`);
         const now = this.team();
         const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
         const replacement = fit(next) ?? rotation.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
+        if (replacement && replacement.id !== next.id) handoverWhy ??= `${next.name} can no longer do this task in the team as it is now`;
         const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.requests.left(this.committed), stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
         if (!check.ok && check.why === "budget") throw new Error(this.budgetMessage());
@@ -1946,6 +1986,19 @@ The user answered: ${q.answer}`);
       }
       const held = await this.hold(task, next, attempt);
       const worker: TeamAgent = task.handoff?.tools?.length ? held : this.seat(held, [...new Set([...(attempt > 1 && lastTool ? [lastTool] : []), ...failedTools])], task, attempt);
+      // Another agent or AI takes the task over (a backup, another AI in the pool, a stand-in after a failure, a retry or a
+      // resume on another agent): it gets the checkpoint, so it continues from what was done, decided and found instead
+      // of starting cold. A switch the checkpoint recorded (onUsageLimit) keeps the note that names it.
+      const taken = this.checkpoints.get(task.id);
+      const prior = lastWorker ? { id: lastWorker.id, name: lastWorker.name, tool: lastWorker.tool as string, model: lastWorker.model ?? null } : taken?.agentId ? { id: taken.agentId, name: taken.agentName ?? "The earlier agent", tool: null, model: null } : null;
+      if (prior && hasProgress(taken) && (prior.id !== worker.id || (prior.tool !== null && (prior.tool !== worker.tool || prior.model !== (worker.model ?? null))))) {
+        const recorded = taken.switches.at(-1);
+        const same = prior.id === worker.id;
+        const label = (name: string, tool: string | null) => (same && tool ? `${name} on ${toolLabel({ tool })}` : name);
+        resumeNote = recorded && recorded.fromId === prior.id && recorded.toId === worker.id && !handoverWhy ? checkpointPrompt(taken)
+          : checkpointPrompt(taken, { from: label(prior.name, prior.tool), to: label(worker.name, worker.tool), reason: handoverWhy ?? (lastWorker && problems[0] ? firstLine(problems[0]) : null) });
+      }
+      handoverWhy = null;
       lastTool = worker.tool;
       lastWorker = worker;
       this.toolNow.set(task.id, worker.tool);
@@ -1974,7 +2027,8 @@ The user answered: ${q.answer}`);
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
         const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint(), this.webHint()].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
-        const sent = problems.length || resumeNote ? current : [];
+        const resume = [resumeNote, earlierNote].filter(Boolean).join("\n\n") || null;
+        const sent = problems.length || resume ? current : [];
         const workerContext = this.indexHandoff(worker, resolved, workSkills);
         const indexed = [this.resourceHint(task, worker, workerContext),
           this.capabilityHint(task, worker, workSkills.length > 0),
@@ -1982,12 +2036,12 @@ The user answered: ${q.answer}`);
         const workParts = workerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, sent, { context: openContext, files: existing }, workSkills);
         const base = withComputer(workParts.text, this.o.computer?.describe(worker.agentKey));
         const prompt = extra ? `${base}\n\n${extra}` : base;
-        const full = resumeNote ? `${prompt}\n\n${resumeNote}` : prompt;
+        const full = resume ? `${prompt}\n\n${resume}` : prompt;
         const fixed = workParts.stable ? workParts.stable.length + 2 : 0;
         if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
           throw new Error("The agent no longer has read permission for the workspace files.");
         }
-        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
+        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         this.noteToolFailure(error, worker);
@@ -2010,6 +2064,7 @@ The user answered: ${q.answer}`);
           // With the AI pool, another free AI continues the task at once (not a failed attempt).
           if (!error.limitModel && this.pooled(worker) && this.poolLeft()) {
             this.notices.push(`${toolLabel(worker)} reached its usage limit during ${task.title}; another AI in the pool continued.`);
+            handoverWhy = `${toolLabel(worker)} reached its usage limit`;
             attempt -= 1;
             continue;
           }
@@ -2029,6 +2084,7 @@ The user answered: ${q.answer}`);
             technical += 1;
             lastReason = providerReason(error);
             this.notices.push(`${toolLabel(worker)} could not answer for ${worker.name} on ${task.title}; ${other.agent ? other.agent.name : "another AI"} continued.`);
+            handoverWhy = lastReason.title.replace(/[.\s]+$/, "");
             if (other.agent) this.replaced(task, worker, other.agent, error.message);
             if (other.agent) pinned = other.agent;
             attempt -= 1;
@@ -2044,6 +2100,7 @@ The user answered: ${q.answer}`);
             this.out.add(worker.tool);
             if (this.poolLeft()) {
               this.notices.push(`${toolLabel(worker)} could not work (${lastReason.title.replace(/[.\s]+$/, "")}); the other AIs in the pool continued.`);
+              handoverWhy = lastReason.title.replace(/[.\s]+$/, "");
               attempt -= 1;
               continue;
             }
@@ -2147,7 +2204,7 @@ The user answered: ${q.answer}`);
         if (partial.size > keptBefore && delivery.every((p) => / is missing\.$/.test(p)) && continuations < task.deliverables.length && !this.outOfBudget() && !this.stopped) {
           continuations += 1;
           this.finishWorkerRouting(task.id, attempt, null);
-          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt });
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt, ...this.answerNotes(task, text) });
           if (outgoing.length) current = outgoing;
           attempt -= 1;
           continue;
@@ -2418,7 +2475,13 @@ The user answered: ${q.answer}`);
         this.finishWorkerRouting(task.id, attempt, null);
         this.keepBrief(task, brief);
         this.release(task);
-        if (this.checkpoints.get(task.id)?.findings.length) this.checkpoint(task, { findings: [] });
+        // What was delivered and decided, as for a reviewed task: whoever fixes it after the whole-job review is told.
+        const before = this.checkpoints.get(task.id);
+        this.checkpoint(task, {
+          step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary,
+          decisions: [...(before?.decisions ?? []), ...brief.decisions], unresolved: brief.unresolved, findings: [], proposals: undefined, pending: ["Pass the review of the whole job"],
+          completed: [...(before?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")} (attempt ${attempt}, ${worker.name}); the app's checks passed.`],
+        });
         this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(rebasedNote ? [rebasedNote] : [])]);
         this.soloPending.add(task.id);
         this.finalDirty = true;
@@ -2441,7 +2504,7 @@ The user answered: ${q.answer}`);
       const before = this.checkpoints.get(task.id);
       this.checkpoint(task, {
         step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary,
-        decisions: [...(before?.decisions ?? []), ...brief.decisions],
+        decisions: [...(before?.decisions ?? []), ...brief.decisions], unresolved: brief.unresolved,
         completed: [...(before?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")} (attempt ${attempt}, ${worker.name}); the app's checks passed.`],
         pending: reviewNext ? ["Pass review"] : [], findings: [], proposals: undefined,
       });
@@ -4967,6 +5030,8 @@ The user answered: ${q.answer}`);
   }
 }
 
+// A problem in a few words: why a task changed hands, for the takeover note.
+const firstLine = (text: string) => { const line = text.split("\n")[0]!.trim().replace(/[.\s]+$/, ""); return line.length > 160 ? `${line.slice(0, 159)}…` : line; };
 // Phase 7: where a worker prompt's characters go (execution.ts sectionSizes). Sizes only; the rest is instructions.
 const chars = (items: { path: string; content: string }[]) => items.reduce((n, f) => n + f.path.length + f.content.length + 10, 0);
 function workSections(total: number, plan: Plan, task: PlanTask, resolved: ResolvedHandoff, o: { skills: LoadedSkill[]; problems: string[]; current: { path: string; content: string }[]; open: { path: string; content: string }[]; resume: string | null; extra: string }): Record<string, number> {
