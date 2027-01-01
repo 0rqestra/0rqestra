@@ -48,6 +48,11 @@ import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, NO_REVIEW_NEEDED, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
+import { copyLabel, CopyTooLarge, ToolCopy, toolDelivery } from "./tool-workspace";
+import { refusedText, TOOL_CHECKS_NOTE, toolReviewParts, toolSummary, toolWorkerPromptParts } from "./tool-prompts";
+// Tool mode: the folder a request runs in (the agent's own copy of the project), and whether it continues the agent's
+// conversation there (the lead builder's persistent copy).
+type ToolCall = { folder: string; session?: boolean };
 import { productSignature, shotsFor, VISUAL_ROUNDS, visualFindings, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, type CaptureProduct, type VisualOutcome, type VisualState } from "./visual-check";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult, missingFiles } from "./mission";
 
@@ -314,6 +319,12 @@ export interface RunOptions {
   // server, database, sign-in, file, network or secret work and for work a review rejected before. The app turns it on
   // for every run (team-service.ts); without it every task is reviewed, as before.
   reviewByRisk?: boolean;
+  // Tool mode (root cause G1, tool-workspace.ts): workers and reviewers on an AI that can (Claude Code, Codex) work with
+  // file tools and commands in their own copy of the project; what a worker changed there goes through the same delivery,
+  // review and write as a text answer. Off (the default): every agent answers in text, as before.
+  agentTools?: boolean;
+  // Where the copies are made (default: the system's temporary folder).
+  toolCopies?: string;
   // Visual quality control (visual-check.ts): shows a finished product in a locked, hidden window and gives back pictures,
   // console errors and failed requests. The desktop app sets it (preview/capture.ts); without it nothing is looked at.
   captureProduct?: CaptureProduct;
@@ -440,6 +451,8 @@ const TECHNICAL_FAILURES = new Set(["provider_error", "crashed", "timeout"]);
 // through its grace period too, is stopped so another agent or AI takes the task. The limit grows with the level of
 // effort, the prompt and how long the AI took before (watchdog.ts); the providers' own limits are ten minutes and more.
 export const STALL_MS = 6 * 60_000;
+// Tool mode: a request that runs commands may be quiet as long as Work directly allows (claude-code.ts, 30 minutes).
+export const TOOL_STALL_MS = 30 * 60_000;
 // What the extra round of a failed task others wait for is told first.
 export const RECOVERY_NOTE = "Earlier attempts did not pass. Do not repeat the same approach: choose a different, simpler one that meets every acceptance criterion, and check each point below.";
 // The start of the note an answer that changed nothing gets for its next attempt (no reviewer is asked about it).
@@ -659,7 +672,10 @@ export class TeamRun {
   // Visual quality control (visual-check.ts): how each product's looks went, and the findings of its last look.
   private readonly visual = new Map<string, VisualOutcome & { earlier: string[]; retry?: boolean; seen?: string }>();
   // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
-  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean; pictures: Set<string> }>();
+  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean; pictures: Set<string>; cwd?: string }>();
+  // Tool mode (tool-workspace.ts): the lead builder's one copy of the project in solo mode, kept from task to task.
+  private leadCopy: ToolCopy | null = null;
+  private readonly taskCopies = new Map<string, ToolCopy>();
   // Pictures a task's agents look at: its referenced files and those they asked for.
   private readonly pictures = new Map<string, Picture[]>();
   private shared: { path: string; content: string }[] | null = null;
@@ -1267,7 +1283,7 @@ The user answered: ${q.answer}`);
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
-  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[] }): Promise<string> {
+  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[]; tools?: ToolCall }): Promise<string> {
     let queueMs = 0;
     let place: RequestPlace;
     for (;;) {
@@ -1332,7 +1348,7 @@ The user answered: ${q.answer}`);
     return this.billing(tool) === "Orqestra AI" || (isConnectionId(tool) && this.o.adapters.connections?.billing?.(tool) === "orqestra");
   }
 
-  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[] }, place: RequestPlace): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number; pictures?: Picture[]; tools?: ToolCall }, place: RequestPlace): Promise<string> {
     // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
@@ -1394,8 +1410,12 @@ The user answered: ${q.answer}`);
     const adapter = adapterOf(this.o.adapters, agent.tool);
     // An adapter that takes the fixed part apart (Claude Code: its cached system prompt) gets it so; any other gets the
     // whole prompt as one text with the fixed part first.
-    const apart = Boolean(stable && adapter.takesStable);
-    const session = this.sessionFor(agent, meta.kind, adapter, stable, prompt.length);
+    // Tool mode: the request runs in the agent's own copy of the project with tools (tool-workspace.ts), as one text (Work
+    // directly has no cached system prompt). Only the lead builder's persistent copy keeps a conversation: Claude Code keeps
+    // one per folder, and a task's copy is gone when the task ends.
+    const tools = meta.tools && adapter.runsTools ? meta.tools : undefined;
+    const apart = Boolean(stable && adapter.takesStable && !tools);
+    const session = tools && !tools.session ? null : this.sessionFor(agent, meta.kind, adapter, stable, prompt.length, tools?.folder);
     if (!this.allowed(agent.tool, model)) {
       const limit = sharedLimits.limit(agent.tool, model);
       throw new ProviderFailure(limit ? "Out of usage" : "Route disabled by your provider settings", limit ? "usage_limit" : "not_subscription", agent.tool, agent.id, agent.name, model, limit?.reset ?? null, model && !sharedLimits.limit(agent.tool) ? model : undefined);
@@ -1403,7 +1423,7 @@ The user answered: ${q.answer}`);
     const pictures = adapter.takesImages && (meta.kind === "worker" || meta.kind === "review")
       ? (meta.pictures ?? this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
     for (const p of pictures) session?.pictures.add(p.path);
-    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
+    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: tools?.folder ?? this.o.cwd, raw: true, ...(tools ? { workFolder: tools.folder, workCommands: true } : {}) });
     // Its reserved place becomes a request made; what it may cost stays held until it ends.
     place.sent();
     this.calls += 1;
@@ -1440,7 +1460,7 @@ The user answered: ${q.answer}`);
     // Whether the AI showed any work (thinking, a tool step or text): then a silence after it is slowness, not a stuck AI.
     let worked = false;
     const timesKey = `${agent.tool}:${model ?? "default"}`;
-    const stallMs = silenceLimit({ baseMs: this.o.stallMs ?? STALL_MS, effort, promptChars: prompt.length + stable.length, typicalMs: this.responseTimes.typical(timesKey) });
+    const stallMs = silenceLimit({ baseMs: this.o.stallMs ?? (tools ? TOOL_STALL_MS : STALL_MS), effort, promptChars: prompt.length + stable.length, typicalMs: this.responseTimes.typical(timesKey) });
     const watch = new RequestWatch({
       limitMs: stallMs,
       ...(this.o.stallMs !== undefined ? { graceMs: Math.max(10, Math.round(stallMs / 2)), maxMs: Math.max(stallMs * 20, 1000) } : {}),
@@ -1814,7 +1834,57 @@ The user answered: ${q.answer}`);
     }
   }
 
+  // Tool mode: a task's copy of the project lives as long as this start of the task (all its attempts).
   private async runTaskOnce(task: PlanTask, assigned: { agent: TeamAgent; workers: TeamAgent[] }): Promise<void> {
+    try {
+      await this.runTaskSteps(task, assigned);
+    } finally {
+      this.taskCopies.get(task.id)?.remove();
+      this.taskCopies.delete(task.id);
+    }
+  }
+
+  // Tool mode (tool-workspace.ts): the copy this agent works in for this task, brought up to date with the project, or
+  // null when the agent answers in text (tool mode off, an AI without tools, a project too large to copy). In solo mode
+  // the lead builder keeps one copy for the whole run; in a team each task has its own.
+  private toolCopyFor(task: PlanTask, agent: TeamAgent): { copy: ToolCopy; lead: boolean } | null {
+    if (!this.o.agentTools || !adapterOf(this.o.adapters, agent.tool).runsTools) return null;
+    const lead = this.mode?.mode === "solo";
+    let copy = lead ? this.leadCopy : this.taskCopies.get(task.id);
+    try {
+      if (copy) copy.sync(this.o.workspace);
+      else {
+        const allowed = lead ? this.o.plan.tasks.flatMap((t) => [...t.deliverables, ...(t.extra ?? [])]) : [...task.deliverables, ...(task.extra ?? [])];
+        copy = ToolCopy.create(this.o.workspace, { ...(this.o.toolCopies ? { root: this.o.toolCopies } : {}), label: copyLabel(lead ? "lead" : `task-${task.id}`), allowed });
+        if (lead) this.leadCopy = copy;
+        else this.taskCopies.set(task.id, copy);
+      }
+    } catch (error) {
+      // Too large, or the copy could not be made (disk, permissions): this attempt runs as before, in text.
+      this.notices.push(`${task.title}: ${error instanceof CopyTooLarge ? error.message : `A copy of the project for ${agent.name}'s tools could not be made (${(error as Error).message}).`} ${agent.name} answered in text instead.`);
+      return null;
+    }
+    // What the agent is shown is the project as it is now (the copy was just brought up to date), so a file another task
+    // writes meanwhile is merged or asked about exactly as for a text answer.
+    const paths = task.open ? listFiles(this.o.workspace) : [...task.deliverables, ...(task.extra ?? [])];
+    this.bases.show(task.id, paths);
+    for (const p of paths) this.bases.setBuilt(task.id, p, undefined);
+    return { copy, lead };
+  }
+
+  // Tool mode: a reviewer's own copy of the project with the delivery applied. It may run the tests, build and start the
+  // product there; whatever it changes is thrown away with the copy.
+  private reviewCopyFor(task: PlanTask, reviewer: TeamAgent): ToolCopy | null {
+    if (!this.o.agentTools || !adapterOf(this.o.adapters, reviewer.tool).runsTools) return null;
+    try {
+      return ToolCopy.create(this.o.workspace, { ...(this.o.toolCopies ? { root: this.o.toolCopies } : {}), label: copyLabel(`review-${task.id}`), allowed: [...task.deliverables, ...(task.extra ?? [])] });
+    } catch {
+      // Too large, or the copy could not be made: the reviewer reviews from the message, as before.
+      return null;
+    }
+  }
+
+  private async runTaskSteps(task: PlanTask, assigned: { agent: TeamAgent; workers: TeamAgent[] }): Promise<void> {
     const { plan, workspace } = this.o;
     const agents = this.team();
     const workers = assigned.workers;
@@ -2022,6 +2092,8 @@ The user answered: ${q.answer}`);
       this.attemptsStarted += 1;
       this.set(task, "working", worker.id, attempt, problems.length ? `Fixing: ${problems[0]}` : undefined);
       let text: string;
+      // Tool mode: this attempt runs in the agent's own copy of the project, with tools.
+      const tool = this.toolCopyFor(task, worker);
       try {
         if (attempt > 1) this.ledger.retries += 1;
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
@@ -2041,7 +2113,13 @@ The user answered: ${q.answer}`);
         if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
           throw new Error("The agent no longer has read permission for the workspace files.");
         }
-        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume, extra }) });
+        if (tool) {
+          // No answer format for files and no context requests: the agent reads and changes its copy itself.
+          const parts = toolWorkerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, workSkills, (p) => tool.copy.has(p), task.open ? existing : []);
+          const toolExtra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task)].filter(Boolean).join("\n");
+          const toolText = [parts.text, toolExtra, resume].filter(Boolean).join("\n\n");
+          text = await this.ask(worker, { stable: parts.stable, text: toolText }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: { tools: parts.stable.length + 2 + toolText.length }, tools: { folder: tool.copy.dir, session: tool.lead } });
+        } else text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         this.noteToolFailure(error, worker);
@@ -2114,7 +2192,7 @@ The user answered: ${q.answer}`);
         }
         continue;
       }
-      const needs = parseNeeds(text);
+      const needs = tool ? [] : parseNeeds(text);
       if (needs.length) {
         this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
@@ -2148,7 +2226,21 @@ The user answered: ${q.answer}`);
         problems = [];
         continue;
       }
-      const { summary, files: whole, edits } = parseFiles(text);
+      // Tool mode: the delivery is what the agent changed in its copy, read as whole files; changes outside the task's
+      // files (and deletions, and files that are not text) are not applied and are put back in the copy.
+      let answer: ReturnType<typeof parseFiles>;
+      if (tool) {
+        const delivery = toolDelivery(task, tool.copy, tool.copy.changes());
+        const refused = refusedText(delivery.refused);
+        if (refused) {
+          tool.copy.revert(workspace, delivery.refused.map((r) => r.path));
+          this.notices.push(`${task.title}: ${refused}`);
+        }
+        // The copy holds the agent's unwritten work from an earlier attempt, so nothing is kept apart from it.
+        partial.clear();
+        answer = { summary: [toolSummary(text), refused].filter(Boolean).join("\n\n"), files: delivery.files, edits: [] };
+      } else answer = parseFiles(text);
+      const { summary, files: whole, edits } = answer;
       // Edit blocks apply, in code, to the last submitted version of a file, else the project file (edits.ts).
       const allowed = task.open ? [] : [...task.deliverables, ...(task.extra ?? [])];
       // Edit blocks applied to the project file (not to a kept proposal): what they were applied to.
@@ -2534,7 +2626,8 @@ The user answered: ${q.answer}`);
         ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
         ...(stoodBy ? ["The author was told of the failing tests and sent the files back unchanged: judge whether this change causes them."] : []),
-        ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
+        ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : tool ? [] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
+        ...(tool ? [TOOL_CHECKS_NOTE] : []),
       ];
       // Delivered and waiting for review: after a restart, or a stop during the review, only the review is asked for.
       this.checkpoint(task, { pendingReview: { kinds: [...new Set(chosen.reviewers.flatMap((r) => chosen.kinds.get(r.id) ?? (["review"] as Capability[])))], versions: [...fileVersions(workspace, saved.map((f) => f.path))], checks } });
@@ -2639,6 +2732,7 @@ The user answered: ${q.answer}`);
           if (slotKinds.includes("review")) this.codeReviewersSeen.add(base.id);
           this.reviewStats.reviews += 1;
           const started = Date.now();
+          let reviewCopy: ToolCopy | null = null;
           try {
           const verifyReviewSources = (record = false) => {
             const resources = this.o.virtualResources;
@@ -2670,14 +2764,17 @@ The user answered: ${q.answer}`);
           verifyReviewSources();
           const reviewSkills = this.skills(task, reviewer, "review");
           const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
-          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? [], rechecking.length > 0);
+          reviewCopy = this.reviewCopyFor(task, reviewer);
+          const textParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? [], rechecking.length > 0);
+          const reviewParts = reviewCopy ? toolReviewParts(textParts) : textParts;
+          const reviewTools = reviewCopy ? { tools: { folder: reviewCopy.dir } } : {};
           const reviewBase = withComputer(reviewParts.text, this.o.computer?.describe(reviewer.agentKey));
           const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
             this.capabilityHint(task, reviewer),
           ].filter(Boolean).join("\n");
           const reviewerPromptText = reviewerHints ? `${reviewBase}\n\n${reviewerHints}` : reviewBase;
           const folderReplies: ResolvedHandoff[] = [];
-          let reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: reviewerPromptText }, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewParts.stable.length + 2 + reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
+          let reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: reviewerPromptText }, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewParts.stable.length + 2 + reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []), ...reviewTools });
           // A reviewer with computer access may read the checkout or run an approved check, then review. Any reviewer that
           // asks for a file of the task, or an item the author was given (#n), gets it in code (phase 7.1), within the task.
           for (let round = 0; round < 2; round += 1) {
@@ -2717,13 +2814,13 @@ The user answered: ${q.answer}`);
             }
             if (this.indexHandoff(reviewer, reviewResolved, reviewSkills).provided.length !== reviewContext.provided.length) throw new Error(INDEX_EVIDENCE_REFUSED);
             for (const reply of currentFolderReplies) answers.push(...this.indexHandoff(reviewer, reply, reviewSkills).provided);
-            reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.` }, { taskId: task.id, kind: "review", attempt });
+            reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.` }, { taskId: task.id, kind: "review", attempt, ...reviewTools });
           }
           verifyReviewSources(true);
           this.indexHandoff(reviewer, reviewResolved);
           for (const reply of folderReplies) this.indexHandoff(reviewer, reply);
           return { reviewer, kinds: slotKinds, review: parseReview(reviewText), error: null as Error | null };
-          } finally { this.reviewStats.execMs += Date.now() - started; this.locks.release(base.id, owner); }
+          } finally { reviewCopy?.remove(); this.reviewStats.execMs += Date.now() - started; this.locks.release(base.id, owner); }
         } catch (error) {
           if (error instanceof Stopped) throw error;
           // Out of usage: another reviewer that may do this review, on an AI with usage, takes it over. Never a metered
@@ -3788,13 +3885,13 @@ The user answered: ${q.answer}`);
   // so the provider reuses the earlier turns from its cache. Never two requests of one conversation at once (Claude Code
   // docs: concurrent resumes of one session can lose messages): a busy one means this request goes without. A
   // conversation that grew past SESSION_MAX_CHARS ends and a fresh one starts (every prompt carries its whole task).
-  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number): { key: string; id: string; resume: boolean; pictures: Set<string> } | null {
+  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number, cwd?: string): { key: string; id: string; resume: boolean; pictures: Set<string> } | null {
     if (this.o.sessions === false || !adapter.takesSession || (kind !== "worker" && kind !== "review")) return null;
-    const key = `${agent.tool}:${agent.id}:${kind}:${createHash("sha256").update(stable).digest("hex").slice(0, 16)}`;
+    const key = `${agent.tool}:${agent.id}:${kind}:${createHash("sha256").update(stable).digest("hex").slice(0, 16)}${cwd ? `:${cwd}` : ""}`;
     let s = this.sessions.get(key);
     if (s?.busy) return null;
     if (s && s.chars + chars > SESSION_MAX_CHARS) { this.endSession(key); s = undefined; }
-    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false, pictures: new Set() }; this.sessions.set(key, s); }
+    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false, pictures: new Set(), ...(cwd ? { cwd } : {}) }; this.sessions.set(key, s); }
     s.busy = true;
     return { key, id: s.id, resume: s.turns > 0, pictures: s.pictures };
   }
@@ -3810,7 +3907,7 @@ The user answered: ${q.answer}`);
   private endSession(key: string): void {
     const s = this.sessions.get(key);
     this.sessions.delete(key);
-    if (s && s.turns + (s.busy ? 1 : 0) > 0) void adapterOf(this.o.adapters, s.tool).endSession?.(s.id, this.o.cwd).catch(() => undefined);
+    if (s && s.turns + (s.busy ? 1 : 0) > 0) void adapterOf(this.o.adapters, s.tool).endSession?.(s.id, s.cwd ?? this.o.cwd).catch(() => undefined);
   }
 
   // Step 2: the project documents the tasks work from (files two or more tasks reference in full and no task writes,
@@ -5018,6 +5115,9 @@ The user answered: ${q.answer}`);
     this.persist();
     // Step 2: the run's conversations are removed from disk when it ends.
     for (const key of [...this.sessions.keys()]) this.endSession(key);
+    // Tool mode: the lead builder's copy goes with it (a retry makes a new one from the project).
+    this.leadCopy?.remove();
+    this.leadCopy = null;
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
