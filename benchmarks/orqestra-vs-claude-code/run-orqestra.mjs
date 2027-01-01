@@ -48,18 +48,25 @@ export function summarizeOrqestra(arm, r, run) {
     // Step 4: solo or team, per round (the first round's is the run's mode).
     modes: r.modes ?? [],
     mode: r.modes?.[0]?.mode ?? null,
+    // Product suite: where the run began, and each Manager reply (triage, plan, re-plans) with its model, level and route.
+    entry: r.entry ?? "planner", managerTurns: (r.managerTurns ?? []).map((t) => ({ round: t.round, purpose: t.purpose, outcome: t.outcome, provider: t.provider, model: t.model, effort: t.effort, route: t.route, ms: (t.endMs ?? 0) - (t.startMs ?? 0) })),
+    settings: r.settings ?? null,
   };
 }
 
-export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap, localChecks = false, appRouting = null, planner = null }) {
+// Product suite: entry "manager" with promptFile (the run's PROMPT.md), the arm's settings, and repo (another checkout's
+// built app, --app-ref). bin replaces `node orqestra-bench.mjs` (a fake in the tests).
+export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap, localChecks = false, appRouting = null, planner = null, entry = null, settings = null, promptFile = null, repo = null, bin = null }) {
   fs.mkdirSync(logDir, { recursive: true });
   const out = fs.createWriteStream(path.join(logDir, "stdout.log"));
   const err = fs.createWriteStream(path.join(logDir, "stderr.log"));
   const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : []), ...(localChecks ? ["--local-checks"] : []),
-    ...(appRouting ? ["--app-routing", appRouting] : []), ...(planner ? ["--planner", plannerSpec(planner)] : [])];
-  const watch = watchFirstFile(appDir);
+    ...(appRouting ? ["--app-routing", appRouting] : []), ...(planner ? ["--planner", plannerSpec(planner)] : []),
+    ...(entry ? ["--entry", entry] : []), ...(settings ? ["--settings", JSON.stringify(settings)] : []), ...(promptFile ? ["--prompt-file", promptFile] : []), ...(repo ? ["--repo", repo] : [])];
+  if (bin) args.splice(0, 1, ...bin.args);
+  const watch = watchFirstFile(appDir, promptFile ? ["PROMPT.md"] : ["SPEC.md"]);
   // The engine stops itself at the cap and writes its result; the hard kill a minute later is only for a hang.
-  const run = await runCapped(process.execPath, args, { cwd: BENCH_DIR, env: subscriptionEnv(), timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });
+  const run = await runCapped(bin?.cmd ?? process.execPath, args, { cwd: BENCH_DIR, env: subscriptionEnv(), timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });
   const firstFileMs = watch.stop();
   await new Promise((r) => out.end(r));
   await new Promise((r) => err.end(r));

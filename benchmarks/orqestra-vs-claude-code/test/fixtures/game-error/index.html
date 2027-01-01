@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Broken</title></head>
+<body><canvas id="c" width="1280" height="720"></canvas>
+<script>
+// A deliberately broken "game": it draws a picture, then throws, and logs an error.
+const g = document.getElementById('c').getContext('2d');
+g.fillStyle = '#336'; g.fillRect(0, 0, 1280, 720); g.fillStyle = '#fc0'; g.fillRect(100, 100, 300, 200);
+console.error('Failed to load track data');
+startEngine();
+</script></body></html>

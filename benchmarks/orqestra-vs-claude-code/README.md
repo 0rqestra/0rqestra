@@ -65,6 +65,19 @@ Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Ed
 `BENCH_BROWSER` to its path if it is elsewhere). The desktop app is built before the first timed run (`npm run build -w
 @0rqestra/desktop`); that is setup and not counted.
 
+## The product suite (Fas 2, step 11)
+
+`run-suite.mjs` compares Orqestra from the Manager (`orq-team`, `orq-lead`) with Claude Code alone and Codex alone on
+frozen product prompts (`suite/tasks/*.json`: a 3D racing game, a platformer, a SaaS dashboard, a marketing site, the
+library API, a data-viz tool, the medium change task and a long document). Arms, caps, judges and the baseline ref
+(`669733b4`, the old architecture, run with `--app-ref`) are data in `suite/config.json`. After each run: generic
+graders by product kind (`grader/product/`: start command, a Playwright probe with errors, blank page, input, frame rate,
+screenshots and frames), a rubric from the prompt's own clauses and a scope-creep list (`lib/judging.mjs`), and a blinded
+pairwise comparison in both orders by a Claude and a GPT judge (`judges/`). `suite-report.mjs` writes win rates with
+Wilson intervals, a bootstrap over tasks, medians with IQR, a Pareto chart and the Fas 2 success criterion. Real arms need
+`--real` and real judges `--real-judges`; the tests use fake CLIs (`test/fakes/`) and a fake judge. How Philip runs the
+small baseline: [KORNING.md](KORNING.md).
+
 ## Files
 
 - `task/SPEC.md` — the padel booking app (a small, connected job). `task-library/SPEC.md` — a library with four parts that

@@ -1,0 +1,14 @@
+{
+  "id": "library-api-cli",
+  "title": "REST API with CLI (the library spec)",
+  "kind": "api-cli",
+  "programmes": ["full"],
+  "promptFile": "../../task-library/SPEC.md",
+  "legacyGrader": "library",
+  "requirements": [
+    { "id": "api", "text": "the REST API in the spec's contract" },
+    { "id": "admin", "text": "the admin page" },
+    { "id": "reminders", "text": "the overdue reminder job" },
+    { "id": "csv", "text": "the CSV import" }
+  ]
+}

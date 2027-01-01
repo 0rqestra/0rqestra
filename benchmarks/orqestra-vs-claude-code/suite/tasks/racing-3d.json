@@ -1,0 +1,16 @@
+{
+  "id": "racing-3d",
+  "title": "3D racing game (Philip's exact prompt)",
+  "kind": "game",
+  "programmes": ["small", "full"],
+  "prompt": "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.",
+  "requirements": [
+    { "id": "looks", "text": "riktigt snyggt (it looks really good)" },
+    { "id": "advanced-3d", "text": "avancerat 3D-racingspel (an advanced 3D racing game)" },
+    { "id": "physics", "text": "realistisk bilfysik (realistic car physics)" },
+    { "id": "terrain", "text": "kuperad natur (hilly natural scenery)" },
+    { "id": "tracks", "text": "flera racingbanor (several race tracks)" },
+    { "id": "opponents", "text": "datorstyrda motståndare (computer-controlled opponents)" },
+    { "id": "menu", "text": "en professionell huvudmeny (a professional main menu)" }
+  ]
+}

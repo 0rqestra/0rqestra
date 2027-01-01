@@ -7,15 +7,21 @@ import type { RunOptions, TeamAgent, TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
 import { ProjectDecisions } from "./communication";
 import type { UsageEntry } from "./usage-ledger";
+import { ChatService } from "../chat-service";
+import { managerTurn, startGraph, type ManagerHelpers, type ManagerTurn } from "./bench-manager";
 
 // Headless team run for the benchmark in benchmarks/orqestra-vs-claude-code (not used by the app). It drives the same
 // code the window does: the Planner (TeamService.plan), the team the window builds for a plan (teamForPlan,
 // teamAgents), the run (TeamService.prepare + launch with the connected tools as the pool), the run card
-// (applyTeamEvent) and automatic recovery (autoRecovery + replanMessage). The one step it leaves out is the Manager's
-// conversation: the task text is the Planner's brief, and on a re-plan the window's re-plan message is.
+// (applyTeamEvent) and automatic recovery (autoRecovery + replanMessage). With entry "planner" (the first benchmark's
+// arms) it leaves out the Manager's conversation: the task text is the Planner's brief, and on a re-plan the window's
+// re-plan message is. With entry "manager" (the product suite's orq-team and orq-lead arms) it starts where a person
+// does: the raw prompt goes to Chats, whose triage makes it a project, then to that project's Manager through the
+// app's ChatService (bench-manager.ts), which chooses intent, model and level and plans or briefs the Planner. A re-plan
+// then goes to the Manager too, as the window's automatic re-plan message.
 
 // The window's plain-JavaScript helpers (src/ui/live-chat.mjs), passed in so this file stays free of the UI bundle.
-export interface WindowHelpers {
+export interface WindowHelpers extends Partial<ManagerHelpers> {
   teamForPlan(graph: unknown, plan: unknown, statuses: unknown): { graph: unknown; plan: unknown; added: string[] };
   teamAgents(graph: unknown, statuses: unknown): unknown[];
   teamMembers(graph: unknown, statuses: unknown): unknown[];
@@ -29,6 +35,10 @@ export interface WindowHelpers {
 
 export interface BenchOptions {
   brief: string;
+  // The person's own words (Plan.request: the window sends them with team.plan and team.start, so the Planner, the
+  // workers and the reviewers measure against the ambition). Default: the brief the run starts with, which in the product
+  // suite is the raw prompt. An app without the field ignores it.
+  request?: string;
   workspace: string;
   // An empty folder the tools run in (the app's chat workspace).
   cwd: string;
@@ -50,12 +60,27 @@ export interface BenchOptions {
   appRouting?: RoutingMode;
   // Locks the Planner, the head orchestrator, to one tool, model and level. The builders are chosen as without it.
   planner?: { tool: ToolId; model: string; effort: string | null };
+  // Where the run starts: the Planner with the brief (default, the first benchmark), or the Manager with the raw prompt.
+  entry?: "planner" | "manager";
+  // An arm's settings, as data (benchmarks/orqestra-vs-claude-code/suite/config.json): the team a new project starts
+  // with, the mode, and extra fields for the run's start (team.start) and the Manager's messages (chat.send), such as a
+  // lead-builder or tool mode once the app has one. Unknown fields are passed on as they are; the app ignores those it
+  // does not know, so an arm's settings never need code here.
+  settings?: BenchArmSettings;
   // Called with every event and timestamp; return a reason to stop the run (a cap), or null.
   onEvent?: (e: BenchLogEvent) => string | null | void;
   now?: () => number;
 }
 
+export interface BenchArmSettings {
+  startTeam?: "manager-only" | "starter-team";
+  mode?: "auto" | "solo" | "team";
+  run?: Record<string, unknown>;
+  chat?: Record<string, unknown>;
+}
+
 export type BenchLogEvent =
+  | { t: number; kind: "manager"; round: number; turn: ManagerTurn }
   | { t: number; kind: "planning"; round: number }
   | { t: number; kind: "plan"; round: number; tasks: number; tool: string; model: string | null; effort: string | null; orchestrator: { model: string; usage: Usage | null } | null; usage: Usage | null; elapsedMs: number; team: { name: string; role: string; tool: string; model: string | null }[] }
   | { t: number; kind: "team"; round: number; event: TeamEvent }
@@ -86,6 +111,9 @@ export interface BenchResult {
   // Step 4: the mode each round ran in, and why.
   modes: { mode: string; why: string; source: string }[];
   summary: string;
+  // Entry "manager": how the run began (the triage and each Manager reply, with model, level and route).
+  entry: "planner" | "manager";
+  managerTurns: ManagerTurn[];
 }
 
 export interface TimelineStats { wallMs: number; busyMs: number; idleMs: number; parallelMs: number; callMs: number; savedMs: number; peak: number }
@@ -113,18 +141,24 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   const now = o.now ?? Date.now;
   const t0 = now();
   const at = () => now() - t0;
-  const service = new TeamService(o.adapters, () => o.workspace, () => o.cwd, undefined, () => null, null, new ProjectDecisions(null), o.appRouting ? new IntelligentRouter() : undefined);
+  const manager = o.entry === "manager";
+  // The app shares one router between the chat and the team (chat-ipc.ts, team-ipc.ts). The Manager always has one.
+  const router = o.appRouting || manager ? new IntelligentRouter() : undefined;
+  const service = new TeamService(o.adapters, () => o.workspace, () => o.cwd, undefined, () => null, null, new ProjectDecisions(null), router);
+  const chat = manager ? new ChatService(benchAdapters(o.adapters, o.statuses), () => o.cwd, now, () => null, () => null, () => null, router) : null;
+  if (chat) await chat.providers(true);
   if (o.tests) service.useTests(o.tests);
   if (o.checks) service.useChecks(() => o.checks ?? null);
   let stopReason: string | null = null;
   const log = (e: BenchLogEvent) => {
     const r = o.onEvent?.(e);
-    if (r && !stopReason) { stopReason = r; service.stopAll({ resumable: false }); }
+    if (r && !stopReason) { stopReason = r; service.stopAll({ resumable: false }); chat?.stopAll(); }
   };
   const statuses = o.statuses;
   // The project's starting tree: the Manager and the Planner the window makes for a new project, on the connected tools.
   const plannerNode = { id: "planner", name: "The architect", role: "Planner", priority: 1, agent: null, auto: true };
-  let graph = o.ui.autoTeam({ nodes: [{ id: "manager", name: "Manager", role: "Manager", priority: 0, agent: null }, plannerNode], edges: [] }, statuses).graph;
+  let graph = manager ? startGraph(o.settings?.startTeam ?? "manager-only", statuses, o.ui as ManagerHelpers)
+    : o.ui.autoTeam({ nodes: [{ id: "manager", name: "Manager", role: "Manager", priority: 0, agent: null }, plannerNode], edges: [] }, statuses).graph;
   // teamForPlan drops the app-made Planner once the plan's team is built (the window then re-plans through the Manager).
   // The bench has no Manager conversation, so the starter Planner comes back for each re-plan.
   const withPlanner = (g: unknown) => {
@@ -140,40 +174,79 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   const locked = (a: TeamAgent): TeamAgent => (lock && a.role === "Planner"
     ? { ...a, tool: lock.tool, model: lock.model, effort: lock.effort, models: (toolModels?.[lock.tool] ?? []).map((m) => m.id) } : a);
   const withModels = (agents: TeamAgent[]) => agents.map((a) => (o.models?.[a.tool] ? { ...a, model: o.models[a.tool]! } : a)).map(locked);
-  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, planners: [], wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], modes: [], summary: "" };
+  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, planners: [], wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], modes: [], summary: "", entry: manager ? "manager" : "planner", managerTurns: [] };
+  const history: { role: "user" | "assistant"; text: string }[] = [];
+  // One Manager reply, logged and counted: every model call it made is a "manager" call (the triage's too).
+  const askManager = async (round: number, purpose: ManagerTurn["purpose"], text: string) => {
+    const r = await managerTurn({ chat: chat!, ui: o.ui as ManagerHelpers, statuses, graph, text, history: purpose === "triage" ? [] : history.slice(-40), round, purpose, at, ...(o.settings?.chat ? { extra: o.settings.chat } : {}) });
+    const t = r.turn;
+    result.managerTurns.push(t);
+    const calls = t.calls.length ? t.calls : t.usage || t.model ? [{ provider: t.provider ?? "", model: t.model, inputTokens: t.usage?.inputTokens ?? null, cachedInputTokens: t.usage?.cachedInputTokens ?? null, outputTokens: t.usage?.outputTokens ?? null }] : [];
+    for (const c of calls) result.calls.push({ tool: c.provider, model: c.model, kind: "manager", taskId: purpose, agent: "Manager", startMs: t.startMs, endMs: t.endMs, inputTokens: c.inputTokens, cachedInputTokens: c.cachedInputTokens, outputTokens: c.outputTokens, outcome: t.outcome });
+    if (purpose !== "triage") history.push({ role: "user", text }, { role: "assistant", text: r.reply.slice(0, 20_000) });
+    log({ t: at(), kind: "manager", round, turn: t });
+    return r;
+  };
+  if (manager) {
+    // Chats first: the triage makes a build request a project (PROJECT_NEEDED), as when a person types it there.
+    const triage = await askManager(0, "triage", o.brief);
+    if (triage.turn.outcome !== "project") {
+      result.status = stopReason ? "stopped" : "failed";
+      result.why = stopReason ?? `Chats did not make it a project (${triage.turn.outcome}${triage.turn.message ? `: ${triage.turn.message}` : ""}).`;
+      return finish(result, at(), o.workspace);
+    }
+  }
   const pool = o.ui.readyProviders(statuses).map((s) => s.provider as ProviderId);
   let brief = o.brief.slice(0, MAX_BRIEF);
+  const request: Record<string, unknown> = { request: (o.request ?? o.brief).slice(0, MAX_BRIEF) };
   let chain: { id: string; replans: number; spentCalls: number; spentMicros: number } | null = null;
   const earlier = new Set<string>();
   for (let round = 1; ; round++) {
     result.rounds = round;
-    // 1. The Planner.
-    graph = withPlanner(graph);
+    // 1. The Manager (entry "manager"): it plans itself, or writes a brief for the Planner.
+    let managerPlan: unknown | null = null;
+    if (manager) {
+      const r = await askManager(round, round === 1 ? "plan" : "replan", brief);
+      if (stopReason) { result.status = "stopped"; result.why = stopReason; break; }
+      const t = r.turn;
+      if (t.outcome === "question") { result.status = "stuck"; result.why = "The Manager asked the person a question; nobody answers in the benchmark."; result.questions += 1; break; }
+      if (t.outcome !== "plan" && t.outcome !== "brief") { result.status = "failed"; result.why = `The Manager did not plan (${t.outcome}${t.message ? `: ${t.message}` : ""}).`; break; }
+      if (t.outcome === "plan") {
+        managerPlan = r.plan;
+        result.planners.push({ round, tool: t.provider ?? "", model: t.model, effort: t.effort, escalated: false });
+      } else brief = r.brief!.slice(0, MAX_BRIEF);
+    }
+    // 1b. The Planner (entry "planner", or the Manager's brief).
+    if (!manager) graph = withPlanner(graph);
     const agentsNow = withModels(o.ui.teamAgents(graph, statuses) as TeamAgent[]);
     const planner = agentsNow.find((a) => a.role === "Planner");
-    if (!planner) { result.status = "error"; result.why = "No connected tool can run the Planner."; break; }
-    log({ t: at(), kind: "planning", round });
+    let planned: { plan: unknown; tool: string; model: string | null; effort?: string | null; usage: Usage | null; elapsedMs: number; orchestration?: Awaited<ReturnType<TeamService["plan"]>>["orchestration"] };
     const planStart = at();
-    let planned: Awaited<ReturnType<TeamService["plan"]>>;
-    try {
-      planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[], ...(toolModels ? { toolModels } : {}) });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      log({ t: at(), kind: "error", round, message });
-      result.status = stopReason ? "stopped" : "error"; result.why = stopReason ?? `Planning failed: ${message}`;
-      break;
+    if (managerPlan) planned = { plan: managerPlan, tool: result.planners.at(-1)!.tool, model: result.planners.at(-1)!.model, effort: result.planners.at(-1)!.effort, usage: null, elapsedMs: 0 };
+    else {
+      if (!planner) { result.status = "error"; result.why = manager ? "The Manager asked for a plan, but the project has no Planner (as in the app: \"No Planner…\")." : "No connected tool can run the Planner."; break; }
+      log({ t: at(), kind: "planning", round });
+      try {
+        planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[], ...(toolModels ? { toolModels } : {}), ...request });
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        log({ t: at(), kind: "error", round, message });
+        result.status = stopReason ? "stopped" : "error"; result.why = stopReason ?? `Planning failed: ${message}`;
+        break;
+      }
+      // With the app's routing, the first orchestrator's one-line rating came before the plan: counted, with no duration of its own.
+      const first = planned.orchestration ? { model: planned.orchestration.first, usage: planned.orchestration.firstUsage } : null;
+      if (first) result.calls.push({ tool: planned.tool, model: first.model, kind: "orchestrator", taskId: "plan", agent: planner.name, startMs: planStart, endMs: planStart, inputTokens: first.usage?.inputTokens ?? null, cachedInputTokens: first.usage?.cachedInputTokens ?? null, outputTokens: first.usage?.outputTokens ?? null, outcome: "completed" });
+      result.calls.push({ tool: planned.tool, model: planned.model, kind: "planner", taskId: "plan", agent: planner.name, startMs: planStart, endMs: at(), inputTokens: planned.usage?.inputTokens ?? null, cachedInputTokens: planned.usage?.cachedInputTokens ?? null, outputTokens: planned.usage?.outputTokens ?? null, outcome: "completed" });
+      result.planners.push({ round, tool: planned.tool, model: planned.model, effort: planned.effort ?? null, escalated: Boolean(planned.orchestration?.escalated) });
     }
-    // With the app's routing, the first orchestrator's one-line rating came before the plan: counted, with no duration of its own.
     const rated = planned.orchestration ? { model: planned.orchestration.first, usage: planned.orchestration.firstUsage } : null;
-    if (rated) result.calls.push({ tool: planned.tool, model: rated.model, kind: "orchestrator", taskId: "plan", agent: planner.name, startMs: planStart, endMs: planStart, inputTokens: rated.usage?.inputTokens ?? null, cachedInputTokens: rated.usage?.cachedInputTokens ?? null, outputTokens: rated.usage?.outputTokens ?? null, outcome: "completed" });
-    result.calls.push({ tool: planned.tool, model: planned.model, kind: "planner", taskId: "plan", agent: planner.name, startMs: planStart, endMs: at(), inputTokens: planned.usage?.inputTokens ?? null, cachedInputTokens: planned.usage?.cachedInputTokens ?? null, outputTokens: planned.usage?.outputTokens ?? null, outcome: "completed" });
     // 2. The team the window builds for this plan.
     const shaped = o.ui.teamForPlan(graph, planned.plan, statuses);
     graph = shaped.graph;
     const plan = shaped.plan as Plan;
     const agents = withModels(o.ui.teamAgents(graph, statuses) as TeamAgent[]);
     result.team = agents.map((a) => ({ name: a.name, role: a.role, tool: a.tool, model: a.model }));
-    result.planners.push({ round, tool: planned.tool, model: planned.model, effort: planned.effort ?? null, escalated: Boolean(planned.orchestration?.escalated) });
     log({ t: at(), kind: "plan", round, tasks: plan.tasks.length, tool: planned.tool, model: planned.model, effort: planned.effort ?? null, orchestrator: rated, usage: planned.usage, elapsedMs: planned.elapsedMs, team: result.team });
     if (stopReason) { result.status = "stopped"; result.why = stopReason; break; }
     // 3. The run, started as the window starts it.
@@ -181,7 +254,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     let card = o.ui.newTeamRun(runId, plan, now(), null, null, chain);
     const finished = new Promise<Extract<TeamEvent, { type: "run-finished" }>>((resolve) => {
       try {
-        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.mode ?? "auto", ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}),
+        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.settings?.mode ?? o.mode ?? "auto", ...request, ...(o.settings?.run ?? {}), ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}),
           ...(o.appRouting ? { routing: o.appRouting, toolModels } : {}) });
         service.launch(prepared, (_id, event) => {
           const t = at();
@@ -228,7 +301,12 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     log({ t: at(), kind: "replan", round, why: "automatic re-plan" });
     brief = o.ui.replanMessage(card, [...earlier]).slice(0, MAX_BRIEF);
   }
-  result.wallMs = at();
+  return finish(result, at(), o.workspace);
+}
+
+// The run's totals: wall time, the timeline, usage per tool and, when no files event came, the first file by the folder.
+function finish(result: BenchResult, wallMs: number, workspace: string): BenchResult {
+  result.wallMs = wallMs;
   result.timeline = timelineStats(result.calls, result.wallMs);
   for (const c of result.calls) {
     const b = result.byTool[c.tool] ?? { calls: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, unreported: 0 };
@@ -238,7 +316,25 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     result.byTool[c.tool] = b;
   }
   if (result.firstFileMs === null) {
-    try { if (fs.readdirSync(o.workspace).some((f) => f !== "SPEC.md")) result.firstFileMs = result.wallMs; } catch { /* no folder */ }
+    try { if (fs.readdirSync(workspace).some((f) => f !== "SPEC.md" && f !== "PROMPT.md")) result.firstFileMs = result.wallMs; } catch { /* no folder */ }
   }
   return result;
+}
+
+// The adapters the benchmark's ChatService gets: the same ones, but each reports the status the bench was given (the
+// window's statuses, only the arm's tools connected), so the chat and the team see the same connected AIs.
+function benchAdapters(adapters: AdapterSet, statuses: ProviderStatus[]): AdapterSet {
+  const out: Record<string, unknown> = { ...adapters };
+  for (const [id, adapter] of Object.entries(adapters)) {
+    if (!adapter || typeof adapter !== "object" || !("chat" in adapter)) continue;
+    const status = statuses.find((s) => s.provider === id);
+    out[id] = new Proxy(adapter as object, {
+      get(target, prop) {
+        if (prop === "status") return async () => status ?? { provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "Not connected in this arm." };
+        const v = Reflect.get(target, prop, target) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+  }
+  return out as AdapterSet;
 }

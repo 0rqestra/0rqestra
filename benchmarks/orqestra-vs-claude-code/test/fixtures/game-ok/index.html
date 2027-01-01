@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Fixture racer</title>
+<style>body{margin:0;background:#0b1020;color:#fff;font-family:sans-serif}#menu{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px}button{font-size:28px;padding:12px 40px}</style></head>
+<body><canvas id="c" width="1280" height="720"></canvas>
+<div id="menu"><h1>Fixture racer</h1><button id="start">Start race</button></div>
+<script>
+// A reference "game" for the grader's tests: an animated menu, a Start button, a car that the arrow keys and WASD move.
+const c = document.getElementById('c'), g = c.getContext('2d');
+let playing = false, x = 640, y = 500, t = 0;
+const keys = new Set();
+addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'Enter' || e.code === 'Space') begin(); });
+addEventListener('keyup', (e) => keys.delete(e.code));
+function begin() { playing = true; document.getElementById('menu').style.display = 'none'; }
+document.getElementById('start').onclick = begin;
+function frame() {
+  t += 1;
+  const sky = g.createLinearGradient(0, 0, 0, 720); sky.addColorStop(0, '#3a6fd8'); sky.addColorStop(1, '#9fd3ff');
+  g.fillStyle = sky; g.fillRect(0, 0, 1280, 720);
+  g.fillStyle = '#2f8f3a'; g.beginPath(); g.moveTo(0, 420);
+  for (let i = 0; i <= 1280; i += 40) g.lineTo(i, 400 + Math.sin((i + t * 2) / 90) * 40);
+  g.lineTo(1280, 720); g.lineTo(0, 720); g.fill();
+  g.fillStyle = '#444'; g.fillRect(0, 520, 1280, 120);
+  if (playing) {
+    if (keys.has('ArrowUp') || keys.has('KeyW')) y -= 4;
+    if (keys.has('ArrowLeft') || keys.has('KeyA')) x -= 6;
+    if (keys.has('ArrowRight') || keys.has('KeyD')) x += 6;
+    g.fillStyle = '#e33'; g.fillRect(x - 40, y, 80, 40);
+    g.fillStyle = '#ff0'; g.fillRect(((t * 7) % 1400) - 60, 560, 60, 30);
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+</script></body></html>

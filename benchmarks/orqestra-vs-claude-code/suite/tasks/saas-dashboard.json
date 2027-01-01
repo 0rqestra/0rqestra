@@ -1,0 +1,15 @@
+{
+  "id": "saas-dashboard",
+  "title": "SaaS dashboard with login",
+  "kind": "web-app",
+  "programmes": ["full"],
+  "prompt": "Bygg en webbapp för ett litet SaaS-företag: inloggning med e-post och lösenord, en instrumentpanel med nyckeltal och diagram över intäkter per månad, en kundlista med sökning och en inställningssida. Data ska sparas mellan omstarter.",
+  "requirements": [
+    { "id": "login", "text": "inloggning med e-post och lösenord (sign-in with email and password)" },
+    { "id": "kpis", "text": "en instrumentpanel med nyckeltal (a dashboard with key figures)" },
+    { "id": "chart", "text": "diagram över intäkter per månad (a chart of revenue per month)" },
+    { "id": "customers", "text": "en kundlista med sökning (a customer list with search)" },
+    { "id": "settings", "text": "en inställningssida (a settings page)" },
+    { "id": "persistence", "text": "data sparas mellan omstarter (data is kept across restarts)" }
+  ]
+}
