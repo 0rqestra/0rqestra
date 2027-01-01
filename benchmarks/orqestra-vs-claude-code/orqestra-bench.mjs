@@ -6,6 +6,9 @@
 //
 // node orqestra-bench.mjs --app <folder with SPEC.md> --logs <folder> --tools claude,codex [--claude-model claude-opus-5-5]
 //                         [--time-cap-min 45] [--token-cap N] [--app-routing balanced] [--planner codex:gpt-6.3-astra:high]
+// Product suite (run-suite.mjs): --entry manager --prompt-file <PROMPT.md> starts at Chats and the Manager with the raw
+// prompt; --settings '<json>' is the arm's settings (suite/config.json); --repo <dir> runs the app built in another
+// checkout (--app-ref: a worktree of an older commit) instead of this one.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,8 +17,14 @@ import { pathToFileURL } from "node:url";
 import { REPO_DIR, ROUTING_MODES, holdsProject, parsePlanner, plannerProblem, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
 
 const require = createRequire(import.meta.url);
-const dist = (p) => path.join(REPO_DIR, "apps", "desktop", "dist", "main", p);
 const get = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
+const appRepo = path.resolve(get("repo", REPO_DIR));
+const dist = (p) => path.join(appRepo, "apps", "desktop", "dist", "main", p);
+const entry = get("entry", "planner");
+if (!["planner", "manager"].includes(entry)) { console.error(`Unknown --entry ${entry} (planner, manager).`); process.exit(2); }
+let settings = null;
+try { settings = get("settings", null) ? JSON.parse(get("settings")) : null; } catch { console.error("--settings is not JSON."); process.exit(2); }
+const promptFile = get("prompt-file", null);
 
 const appDir = path.resolve(get("app", "."));
 const logDir = path.resolve(get("logs", path.join(appDir, "..", "logs")));
@@ -28,7 +37,8 @@ const tokenCap = Number(get("token-cap", 0)) || null;
 const localChecks = process.argv.includes("--local-checks");
 // Benchmark part 2: the app's own model choice (the router, the models each tool offers, the routing mode), and a
 // head orchestrator locked to one tool, model and level. With the app's routing no model is set on the agents.
-const appRouting = get("app-routing", null);
+// From the Manager the app chooses every model itself (its router and the Dev app's default routing mode, balanced).
+const appRouting = get("app-routing", entry === "manager" ? "balanced" : null);
 if (appRouting && !ROUTING_MODES.includes(appRouting)) { console.error(`Unknown --app-routing ${appRouting} (${ROUTING_MODES.join(", ")}).`); process.exit(2); }
 const planner = get("planner", null) ? parsePlanner(get("planner")) : null;
 if (planner && !tools.includes(planner.tool)) { console.error(`The planner's tool ${planner.tool} is not in --tools ${tools.join(",")}.`); process.exit(2); }
@@ -44,7 +54,7 @@ const { ClaudeCodeAdapter } = claudeCode;
 const { CodexAdapter } = require(dist("providers/codex.js"));
 const { createDockerCli } = require(dist("sandbox/docker-cli.js"));
 const { chooseCheckRunner } = require(dist("team/project-checks.js"));
-const ui = await import(pathToFileURL(path.join(REPO_DIR, "apps", "desktop", "src", "ui", "live-chat.mjs")).href);
+const ui = await import(pathToFileURL(path.join(appRepo, "apps", "desktop", "src", "ui", "live-chat.mjs")).href);
 
 // The adapters the app makes (chat-ipc.ts createAdapters), with their settings in a folder of this run.
 const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-settings-"));
@@ -83,7 +93,10 @@ let tokens = 0;
 // A subscription's usage limit stops the run at once: it is not counted, and run-all does it again after the reset.
 let limit = null;
 const result = await runBench({
-  brief: taskPrompt(fs.readFileSync(path.join(appDir, "SPEC.md"), "utf8"), holdsProject(appDir)),
+  // The product suite gives every arm the same raw prompt (PROMPT.md); the first benchmark wraps its spec.
+  brief: promptFile ? fs.readFileSync(promptFile, "utf8").trim() : taskPrompt(fs.readFileSync(path.join(appDir, "SPEC.md"), "utf8"), holdsProject(appDir)),
+  entry,
+  ...(settings ? { settings } : {}),
   workspace: appDir,
   cwd: fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-cwd-")),
   adapters, statuses, ui,
@@ -95,6 +108,7 @@ const result = await runBench({
   onEvent: (e) => {
     events.write(`${redact(JSON.stringify(e))}\n`);
     if (e.kind === "plan") for (const u of [e.usage, e.orchestrator?.usage]) if (u) tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0);
+    if (e.kind === "manager" && e.turn.usage) tokens += (e.turn.usage.inputTokens ?? 0) - (e.turn.usage.cachedInputTokens ?? 0) + (e.turn.usage.outputTokens ?? 0);
     if (e.kind === "team" && e.event.type === "usage") { const u = e.event.entry; tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0); }
     const hit = usageLimitIn(e);
     if (hit) { limit ??= hit; return "usage_limit"; }
@@ -104,7 +118,7 @@ const result = await runBench({
   },
 });
 await new Promise((r) => events.end(r));
-const out = { ...result, tools, claudeModel, appRouting, planner, statuses: statusInfo, tokensTotal: tokens, limit };
+const out = { ...result, tools, claudeModel, appRouting, planner, statuses: statusInfo, tokensTotal: tokens, limit, entry, settings };
 fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify(out, null, 2));
 console.log(`BENCH_RESULT ${JSON.stringify({ status: out.status, why: out.why.slice(0, 200), wallMs: out.wallMs })}`);
 try { fs.rmSync(settingsDir, { recursive: true, force: true }); } catch { /* left for the OS */ }
