@@ -47,6 +47,7 @@ export const PYTHON_IMAGE = "python:3.12-slim";
 export const NODE_IMAGE = "node:22-alpine";
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 export const TEST_TIMEOUT_MS = 5 * 60_000;
+export const CLEANUP_TIMEOUT_MS = 60_000;
 const MAX_SUITES = 3;
 const OUTPUT_CHARS = 4000;
 
@@ -103,6 +104,12 @@ export function testArgs(suite: TestSuite, dir: string, name: string): string[] 
   return [...base, "-e", "CI=1", NODE_IMAGE, "npm", "test", "--silent"];
 }
 
+// Opens the folders the containers made in the copy, so this computer's user can delete it (a file's own mode does not
+// matter for that). Not `chmod -R`: Alpine's stops at the copied folders, which the container's user does not own.
+export function cleanupArgs(suite: TestSuite, dir: string, name: string): string[] {
+  return ["run", "--rm", "--name", `${name}-cleanup`, ...LOCKED, "--network", "none", "--memory", "256m", "--cpus", "1", "--pids-limit", "64", "-v", `${dir}:/work`, suite.kind === "python" ? PYTHON_IMAGE : NODE_IMAGE, "find", "/work", "-type", "d", "-user", "1000", "-exec", "chmod", "a+rwx", "{}", "+"];
+}
+
 // "3 passed, 1 failed, 2 warnings in 0.4s" (pytest) or "Tests: 1 failed, 3 passed" (Jest/Vitest-like).
 export function countResults(out: string): { passed: number; failed: number } {
   const num = (re: RegExp) => { let n = 0; for (const m of out.matchAll(re)) n = Math.max(n, Number(m[1])); return n; };
@@ -124,6 +131,23 @@ function copySuite(workspace: string, root: string): string {
   return dir;
 }
 
+// Deletes the copy. With rootless Docker the container's user is another user on this computer, so the folders it made
+// (node_modules, .deps) cannot be deleted until a container opens them. Never throws: a copy left in the temporary
+// folder must not replace the tests' result.
+async function removeCopy(docker: TestDocker, suite: TestSuite, dir: string, name: string): Promise<void> {
+  const remove = () => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (remove()) return;
+  await docker.run(cleanupArgs(suite, dir, name), { timeoutMs: CLEANUP_TIMEOUT_MS }).catch(() => undefined);
+  remove();
+}
+
 export async function runSuite(docker: TestDocker, workspace: string, suite: TestSuite, extraInstall: string[] = []): Promise<SuiteResult> {
   const name = `orqestra-tests-${crypto.randomBytes(6).toString("hex")}`;
   let dir: string | null = null;
@@ -143,7 +167,7 @@ export async function runSuite(docker: TestDocker, workspace: string, suite: Tes
   } catch (error) {
     return { ...suite, state: "not_run", passed: 0, failed: 0, output: "", note: `The tests could not be run: ${(error as Error).message}` };
   } finally {
-    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) await removeCopy(docker, suite, dir, name);
   }
 }
 
