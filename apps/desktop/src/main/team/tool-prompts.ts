@@ -17,10 +17,21 @@ export const TOOL_WORK = [
   "iterate until it meets every acceptance criterion. You may install established libraries and build tools (for example",
   "with npm) inside this copy: list them in the project's own manifest (package.json) and keep the commands that build and",
   "start the product in its scripts. Keep to your area: change only the files this task delivers (listed below); the app",
-  "applies only those and discards any other change, and it never deletes files. Do not push, open pull requests, create",
+  "applies only those and discards any other change, and it never deletes files. One exception: to add a library, change",
+  "package.json and its lockfile even when they are not yours; the app merges what you add (dependencies, devDependencies,",
+  "scripts) into the project's own, keeps the project's value where you changed an existing one, and says so. Do not push, open pull requests, create",
   "repositories or touch credentials, keys or sign-ins, and never write secrets into files. End with one paragraph: what",
   "you did and what you verified (the commands you ran and their results), and anything that still does not work.",
 ].join("\n");
+
+// The lead builder (work-mode.ts): one developer responsible for the whole product, in one copy kept from task to task.
+export const TOOL_LEAD = [
+  "You are the lead developer of this product: you are responsible for all of it working together as the person asked.",
+  "Your copy is kept from task to task, with your earlier work and installed packages, and you may continue your earlier",
+  "conversation. Besides this task's files you may change any file an earlier task wrote, and add new files that no other",
+  "task delivers (name them in your summary). Keep the product runnable after every task: build it, start it and check it.",
+].join("\n");
+export const TOOL_SPECIALIST = "A lead developer built the product's skeleton first (its structure, contracts, entry point and run command): your copy has it. Build your area on it, follow its contracts and run command, and keep the product starting.";
 
 // The web preview rule for an agent with tools (the text prompts' WEB_RULES say "no build step", which only holds for an
 // agent that cannot install or build anything).
@@ -46,15 +57,18 @@ function endFormat(dependents: { id: string; title: string }[]): string {
 
 // inCopy: whether a referenced file is in the agent's copy (it reads it there) or only in the prompt (a Workspace Library
 // file, a granted folder): only those are given whole here.
-export function toolWorkerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, resolved: ResolvedHandoff, problems: string[], skills: LoadedSkill[], inCopy: (path: string) => boolean, files: string[] = []): PromptParts {
+// role: "lead" for the lead builder's tasks, "specialist" for a task that builds on the lead's skeleton (work-mode.ts).
+export function toolWorkerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, resolved: ResolvedHandoff, problems: string[], skills: LoadedSkill[], inCopy: (path: string) => boolean, files: string[] = [], role?: "lead" | "specialist"): PromptParts {
   const stable = [
     `You are the ${agent.role} in an AI team in the app Orqestra. You do one task.`,
     ...instructionsText(agent),
     "Deliver the actual requested work, not a promise or a description. Respect the shared goal and all acceptance criteria.",
     "Reuse verified predecessor results; if they disagree or are incomplete, say so in your summary instead of guessing.",
     TOOL_WORK,
+    ...(role === "lead" ? [TOOL_LEAD] : []),
     `Project goal: ${plan.goal}`,
-    ...(briefText(plan.brief) ? [briefText(plan.brief)!] : []),
+    // The person's own words with the brief (G9), as the text prompts have them (prompts.ts workerPromptParts).
+    ...(briefText(plan.brief, false, plan.request) ? [briefText(plan.brief, false, plan.request)!] : []),
     ...(plan.contracts?.length ? [contractText(plan.contracts)] : []),
   ];
   const shared = (resolved.shared ?? []).map((d) => d.path);
@@ -63,6 +77,7 @@ export function toolWorkerPromptParts(plan: Plan, task: PlanTask, agent: AgentRe
   const given = refs.filter((a) => !inCopy(a.path));
   const parts = [
     `Your name in the team: ${agent.name}.`,
+    ...(role === "specialist" ? [TOOL_SPECIALIST] : []),
     task.open
       ? `The request (from the user, directly to you): ${task.goal}\nChange the files the request needs and nothing else; if it is only a question, answer it and change nothing.${files.length ? `\nFiles in the project: ${files.slice(0, 200).join(", ")}.` : ""}`
       : handoffText(plan, task, resolved),
