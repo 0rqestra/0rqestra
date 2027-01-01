@@ -71,6 +71,19 @@ function Queued({ queued }) {
   );
 }
 
+// Tasks that bring in features the person did not ask for (main/team/scope.ts): named on the card, and the plan does not
+// start by itself. The person starts it anyway or asks the Manager to plan without them.
+function NotAsked({ groups, onReplan }) {
+  return (
+    <div className="plan-coord plan-coord-warn plan-not-asked" role="status">
+      <strong>Not asked for</strong>
+      <ul>{groups.map((g) => <li key={g.category}>{g.label} · {g.tasks.map((t) => `task ${t.id}`).join(', ')}<small> {g.tasks.map((t) => `“${t.title}”`).join(', ')}</small></li>)}</ul>
+      <p className="plan-coord-advice">Your request does not mention this, so the plan waits for you.</p>
+      {onReplan && <div className="plan-coord-actions"><button type="button" className="shell-button" onClick={onReplan}>Plan without it</button></div>}
+    </div>
+  );
+}
+
 // An instruction the app sent to the Manager by itself: one quiet line, with the full text behind it.
 export function AutoStep({ m, Icon }) {
   const step = autoStep(m);
@@ -89,7 +102,7 @@ export const noTeamText = (customer = false, codexOnly = false) => customer
     ? 'Codex only is on, and Codex cannot work on this computer right now. Turn Codex only off, or check Codex under AI accounts.'
     : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null }) {
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null, scope = [], onScopeReplan = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
@@ -131,6 +144,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       </div>}
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       {startedRunId && <Queued queued={queued}/>}
+      {!startedRunId && scope?.length > 0 && <NotAsked groups={scope} onReplan={onScopeReplan}/>}
       {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
       {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
@@ -141,7 +155,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
         {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
         {!startedRunId && !noTeam && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || noTeam || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || noTeam || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' || scope?.length > 0 ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
       </div>
     </div>
   );

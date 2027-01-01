@@ -165,10 +165,20 @@ export const EXISTING_PRODUCT_RULE = [
   "one place stays one task.",
 ].join(" ");
 
+// Scope (the racing game that got a WebSocket server, accounts and lobbies nobody asked for): the plan builds what was
+// asked, well, and names the tempting extras instead of building them. The app checks it too (team/scope.ts).
+export const SCOPE_PLAN_RULE = [
+  "Scope: build only what the user asked for and what it needs to work well, and spend the effort on making that excellent",
+  "rather than on more features. Accounts, online or multiplayer play, servers, databases, payments, admin pages, analytics,",
+  "notifications, extra platforms and translations come in only when the user's own words ask for them; otherwise they go in",
+  "the brief's \"notAsked\".",
+].join(" ");
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
   EXISTING_PRODUCT_RULE,
+  SCOPE_PLAN_RULE.replace(/; otherwise they go in the brief's "notAsked"\.$/, "."),
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
@@ -405,6 +415,7 @@ export const COMPACT_PLAN_RULES = [
   "A plan that builds or changes something the user will see or use has a \"brief\": \"vision\" (one to three sentences: what the",
   "finished product is and how it should feel), \"quality\" (3 to 8 concrete, checkable goals for the whole product that every",
   "agent and reviewer works toward) and \"notAsked\" (features you considered but the user did not ask for; they are not built).",
+  SCOPE_PLAN_RULE,
   EXISTING_PRODUCT_RULE,
   TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
