@@ -152,6 +152,11 @@ export class ToolCopy {
     }
   }
 
+  // The version of a file when the copy was last brought up to date with the project (undefined: the project had none).
+  baseVersion(rel: string): string | undefined {
+    return this.base.get(rel.replace(/\\/g, "/"))?.version;
+  }
+
   // The file's content in the copy, or undefined.
   read(rel: string): string | undefined {
     try { return fs.readFileSync(path.join(this.dir, ...rel.split("/")), "utf8"); } catch { return undefined; }
@@ -172,13 +177,66 @@ export class ToolCopy {
 // A planned task delivers each of its files that the copy holds (changed or not, so a deliverable that was already right
 // is not "missing"), plus the researched files it changed; a change to any other file is outside its area and is not
 // applied. A direct request (task.open) may change any plain project file, as its text answers may.
+// Two exceptions in tool mode, both reported in `added` (the runner lets the task write them, as task.extra):
+// - dependencies: an agent that adds a library changes package.json and the lockfile even when the task does not own
+//   them. A manifest's additions are merged into the project's current one (the union of dependencies, devDependencies,
+//   scripts and the other sections; a key both have with different values keeps the project's and is reported). A
+//   lockfile cannot be merged: it is taken when the project's lockfile did not change meanwhile, else left for the next
+//   install.
+// - create: the lead builder (whole-product responsibility, work-mode.ts) may add new files no other task delivers.
 export interface ToolDelivery {
   files: { path: string; content: string }[];
   // Left out, with why: outside the task's files, deleted, or not writable as text.
   refused: { path: string; why: string }[];
+  // Files beyond the task's own that it delivers (merged manifests, lockfiles, the lead's new files).
+  added: string[];
+  // What the merge kept from the project instead of the copy, for the task's notes.
+  notes: string[];
+}
+export interface DeliveryOptions {
+  // The project folder, to read the current manifest and lockfile.
+  workspace?: string;
+  dependencies?: boolean;
+  create?: { taken: ReadonlySet<string> };
 }
 
-export function toolDelivery(task: PlanTask, copy: ToolCopy, changes: CopyChanges): ToolDelivery {
+export const MANIFEST = /(^|\/)package\.json$/i;
+export const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
+const DEP_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "scripts"];
+const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+// The project's package.json with what the copy's version adds. Null: either is not a JSON object.
+export function mergeManifest(project: string, copy: string): { content: string; changed: boolean; conflicts: string[] } | null {
+  let base: unknown, theirs: unknown;
+  try { base = JSON.parse(project); theirs = JSON.parse(copy); } catch { return null; }
+  if (!isObject(base) || !isObject(theirs)) return null;
+  const out: Record<string, unknown> = structuredClone(base);
+  const conflicts: string[] = [];
+  let changed = false;
+  for (const [key, value] of Object.entries(theirs)) {
+    if (!(key in out)) { out[key] = value; changed = true; continue; }
+    if (DEP_SECTIONS.includes(key) && isObject(out[key]) && isObject(value)) {
+      const section = out[key] as Record<string, unknown>;
+      for (const [name, v] of Object.entries(value)) {
+        if (!(name in section)) { section[name] = v; changed = true; }
+        else if (JSON.stringify(section[name]) !== JSON.stringify(v)) conflicts.push(`${key}.${name}: kept ${JSON.stringify(section[name])}, not ${JSON.stringify(v)}`);
+      }
+    } else if (JSON.stringify(out[key]) !== JSON.stringify(value)) conflicts.push(`${key}: kept the project's value`);
+  }
+  const indent = /^\{\s*\n(\s+)"/.exec(project)?.[1] ?? "  ";
+  return { content: `${JSON.stringify(out, null, indent)}\n`, changed, conflicts };
+}
+
+const readIn = (workspace: string | undefined, rel: string): string | undefined => {
+  if (!workspace) return undefined;
+  try { return fs.readFileSync(path.join(workspace, ...rel.split("/")), "utf8"); } catch { return undefined; }
+};
+const versionIn = (workspace: string | undefined, rel: string): string | undefined => {
+  if (!workspace) return undefined;
+  try { return fileVersion(fs.readFileSync(path.join(workspace, ...rel.split("/")))); } catch { return undefined; }
+};
+
+export function toolDelivery(task: PlanTask, copy: ToolCopy, changes: CopyChanges, o: DeliveryOptions = {}): ToolDelivery {
   const refused: ToolDelivery["refused"] = [
     ...changes.unwritable,
     ...changes.deleted.map((p) => ({ path: p, why: "deleted (the app does not delete project files; it was put back)" })),
@@ -186,23 +244,50 @@ export function toolDelivery(task: PlanTask, copy: ToolCopy, changes: CopyChange
   if (task.open) {
     const files = changes.changed.map((c) => ({ path: c.path, content: c.content }));
     if (files.length > MAX_OPEN_FILES) refused.push(...files.splice(MAX_OPEN_FILES).map((f) => ({ path: f.path, why: `more than ${MAX_OPEN_FILES} files changed for one request` })));
-    return { files, refused };
+    return { files, refused, added: [], notes: [] };
   }
   const own = new Map(task.deliverables.map((d) => [d.toLowerCase(), d]));
   const extra = new Map((task.extra ?? []).map((d) => [d.toLowerCase(), d]));
   const files: { path: string; content: string }[] = [];
+  const added: string[] = [];
+  const notes: string[] = [];
   for (const [key, name] of own) {
     const changed = changes.changed.find((c) => c.path.toLowerCase() === key);
     const content = changed?.content ?? copy.read(name);
     if (content !== undefined) files.push({ path: name, content });
   }
+  let created = 0;
   for (const c of changes.changed) {
     const key = c.path.toLowerCase();
     if (own.has(key)) continue;
-    if (extra.has(key)) files.push({ path: extra.get(key)!, content: c.content });
-    else refused.push({ path: c.path, why: "outside this task's files" });
+    if (extra.has(key)) { files.push({ path: extra.get(key)!, content: c.content }); continue; }
+    const now = readIn(o.workspace, c.path);
+    if (o.dependencies && MANIFEST.test(c.path)) {
+      if (now === undefined) {
+        if (o.create?.taken.has(key)) { refused.push({ path: c.path, why: "another task delivers it" }); continue; }
+        files.push({ path: c.path, content: c.content }); added.push(c.path); continue;
+      }
+      const merged = mergeManifest(now, c.content);
+      if (!merged) { refused.push({ path: c.path, why: "not a JSON object, so its dependencies could not be merged" }); continue; }
+      if (merged.conflicts.length) notes.push(`${c.path}: ${merged.conflicts.slice(0, 6).join("; ")}${merged.conflicts.length > 6 ? ` and ${merged.conflicts.length - 6} more` : ""}`);
+      if (merged.changed) { files.push({ path: c.path, content: merged.content }); added.push(c.path); }
+      continue;
+    }
+    if (o.dependencies && LOCKFILE.test(c.path)) {
+      const current = versionIn(o.workspace, c.path);
+      if (current === undefined || current === copy.baseVersion(c.path)) { files.push({ path: c.path, content: c.content }); added.push(c.path); }
+      else refused.push({ path: c.path, why: "the project's lockfile changed meanwhile; the next install makes it again" });
+      continue;
+    }
+    if (o.create && c.isNew && now === undefined && !o.create.taken.has(key) && created < MAX_OPEN_FILES) {
+      created += 1;
+      files.push({ path: c.path, content: c.content });
+      added.push(c.path);
+      continue;
+    }
+    refused.push({ path: c.path, why: "outside this task's files" });
   }
-  return { files, refused };
+  return { files, refused, added, notes };
 }
 
 // A stable, short id for a copy's label.

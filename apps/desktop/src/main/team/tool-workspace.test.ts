@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parsePlan } from "./plan.js";
 import { toolReviewParts, toolSummary, NO_TOOLS_REVIEW, TOOL_REVIEW } from "./tool-prompts.js";
-import { skipFor, ToolCopy, toolDelivery } from "./tool-workspace.js";
+import { mergeManifest, skipFor, ToolCopy, toolDelivery } from "./tool-workspace.js";
 
 let dir: string;
 let ws: string;
@@ -70,6 +70,41 @@ describe("a copy of the project for an agent with tools", () => {
     copy.revert(ws, d.refused.map((r) => r.path));
     expect(copy.read("README.md")).toBe("readme");
     expect(fs.existsSync(path.join(copy.dir, "hack.sh"))).toBe(false);
+  });
+
+  it("merges the libraries an agent adds into the project's package.json, reporting conflicts instead of dropping them", () => {
+    put(ws, "package.json", JSON.stringify({ name: "app", type: "module", scripts: { start: "vite" }, dependencies: { three: "^0.160.0" } }, null, 2));
+    put(ws, "package-lock.json", "{\"lockfileVersion\": 3}");
+    const copy = ToolCopy.create(ws, { root: copies, label: "t1" });
+    put(copy.dir, "index.html", "<h1>A</h1>");
+    put(copy.dir, "src/app.js", "import * as THREE from 'three';");
+    put(copy.dir, "package.json", JSON.stringify({ name: "app", type: "commonjs", scripts: { start: "node x.js", build: "vite build" }, dependencies: { three: "^0.160.0", cannon: "^0.6.2" }, devDependencies: { vite: "^5.0.0" } }, null, 2));
+    put(copy.dir, "package-lock.json", "{\"lockfileVersion\": 3, \"packages\": {}}");
+    const d = toolDelivery(task, copy, copy.changes(), { workspace: ws, dependencies: true });
+    expect(d.refused).toEqual([]);
+    expect(d.added).toEqual(["package-lock.json", "package.json"]);
+    const pkg = JSON.parse(d.files.find((f) => f.path === "package.json")!.content);
+    expect(pkg).toEqual({ name: "app", type: "module", scripts: { start: "vite", build: "vite build" }, dependencies: { three: "^0.160.0", cannon: "^0.6.2" }, devDependencies: { vite: "^5.0.0" } });
+    expect(d.notes.join(" ")).toContain("scripts.start: kept \"vite\", not \"node x.js\"");
+    expect(d.notes.join(" ")).toContain("type: kept the project's value");
+    // A lockfile the project changed meanwhile is not written over; without the option nothing beyond the task is taken.
+    put(ws, "package-lock.json", "{\"lockfileVersion\": 3, \"other\": true}");
+    const later = toolDelivery(task, copy, copy.changes(), { workspace: ws, dependencies: true });
+    expect(later.refused).toEqual([{ path: "package-lock.json", why: expect.stringContaining("changed meanwhile") }]);
+    expect(toolDelivery(task, copy, copy.changes()).refused.map((r) => r.path).sort()).toEqual(["package-lock.json", "package.json"]);
+    expect(mergeManifest("not json", "{}")).toBeNull();
+    expect(mergeManifest("{\n    \"a\": 1\n}", "{\"a\": 1}")).toEqual({ content: "{\n    \"a\": 1\n}\n", changed: false, conflicts: [] });
+  });
+
+  it("lets the lead builder add new files no other task delivers", () => {
+    put(ws, "taken.js", "x");
+    const copy = ToolCopy.create(ws, { root: copies, label: "lead" });
+    put(copy.dir, "src/new-module.js", "export {}");
+    put(copy.dir, "src/theirs.js", "mine");
+    put(copy.dir, "taken.js", "changed");
+    const d = toolDelivery(task, copy, copy.changes(), { workspace: ws, dependencies: true, create: { taken: new Set(["src/theirs.js"]) } });
+    expect(d.added).toEqual(["src/new-module.js"]);
+    expect(d.refused.map((r) => r.path).sort()).toEqual(["src/theirs.js", "taken.js"]);
   });
 
   it("brings a kept copy up to date without losing the agent's own unwritten work or its installed packages", () => {
