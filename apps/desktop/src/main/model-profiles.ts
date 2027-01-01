@@ -192,6 +192,14 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
   },
 };
 
+// Claude Code's "opus" alias (providers/claude-code.ts) follows the newest Opus: rated as the current Opus, named
+// without a version (the alias may already point to a newer one). Without a profile it was rated by name (4.3), below
+// every ambitious bar, so Claude never led or planned ambitious work (G4 in docs/ai-arkitektur-rotorsaker.md). The
+// "sonnet" and "haiku" aliases keep their estimates by name, whose price classes (standard, light) the team's routing
+// and the subscription costs build on; Claude's strengths (chat-service.ts) include code, so Sonnet is not marked
+// down for it.
+MODEL_PROFILES.opus = { ...MODEL_PROFILES["claude-opus-5-5"]!, name: "Claude Opus" };
+
 export function profileOf(model: string): ModelProfile | null {
   return MODEL_PROFILES[model] ?? null;
 }

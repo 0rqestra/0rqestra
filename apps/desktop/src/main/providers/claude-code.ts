@@ -51,18 +51,21 @@ export function claudePhase(block: string | undefined): "writing" | "thinking" |
 // open a file it was not given: `<invoke name="Bash">` repeated, then silence until the time limit.
 export const FAKE_TOOL_CALL = /<invoke name=|<function_calls>|<\/invoke>/;
 
-// Claude Code takes aliases that follow the newest model of each family; there is no list command.
-export const CLAUDE_MODELS: ModelOption[] = [
-  { id: "default", label: "Default", efforts: [], isDefault: true },
-  { id: "opus", label: "Opus", efforts: [], isDefault: false },
-  { id: "sonnet", label: "Sonnet", efforts: [], isDefault: false },
-  { id: "haiku", label: "Haiku", efforts: [], isDefault: false },
-];
-
-// The reasoning levels Claude Code takes with --effort (claude --help, 2.1.358, checked 2026-12-24). The model list
-// above offers none, so routing never picks one; a level an agent is given is passed on when Claude Code knows the
-// flag. Any other word (another tool's level, such as Codex's "minimal") is left out, as before.
+// The reasoning levels Claude Code takes with --effort (claude --help, 2.1.358, checked 2026-12-24; every current
+// Claude model takes low to max). A level is passed on when the installed Claude Code knows the flag (takesEffort).
+// Any other word (another tool's level, such as Codex's "minimal") is left out, as before.
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+
+// Claude Code takes aliases that follow the newest model of each family; there is no list command. The ids stay the
+// aliases (a model the person chose by hand, and stored settings, keep working). Each offers Claude Code's levels, so
+// Auto, the Lead and the planning floor can set --effort on Claude as on Codex; the router's profiles for the aliases
+// are in model-profiles.ts. "default" is whatever model the person's plan defaults to, so it is never routed to.
+export const CLAUDE_MODELS: ModelOption[] = [
+  { id: "default", label: "Default", efforts: [...CLAUDE_EFFORTS], isDefault: true },
+  { id: "opus", label: "Opus", efforts: [...CLAUDE_EFFORTS], isDefault: false },
+  { id: "sonnet", label: "Sonnet", efforts: [...CLAUDE_EFFORTS], isDefault: false },
+  { id: "haiku", label: "Haiku", efforts: [...CLAUDE_EFFORTS], isDefault: false },
+];
 const claudeEffort = (effort: string | null): string | null => (effort && CLAUDE_EFFORTS.includes(effort) ? effort : null);
 
 interface AuthStatus {

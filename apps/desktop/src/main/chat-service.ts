@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { changesNote, changesSince, snapshotFolder, type FolderSnapshot } from "./work-changes";
 import { sharedLimits } from "./providers/limits-store";
-import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork } from "./providers/history";
+import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork, willPlan } from "./providers/history";
 import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
 import { EFFORT_NAME, MODEL_NAME, providerEnv } from "./providers/process";
 import { parseTeamMembers } from "./team/team-service";
@@ -199,7 +199,7 @@ export function isQuick(text: string, history: ChatTurn[], hasAttachments: boole
 
 // Auto ranks models offered by the connected provider through the shared router.
 const providerStrengths = (provider: ProviderId): NonNullable<RoutingCandidate["strengths"]> => provider === "codex" ? ["code", "test", "security", "data"]
-  : provider === "claude" ? ["chat", "writing", "research", "design", "security"]
+  : provider === "claude" ? ["chat", "writing", "research", "design", "security", "code"]
     : provider === "gemini" ? ["chat", "research"] : ["chat"];
 
 export const chatTaskFor = (text: string, history: ChatTurn[] = []): RoutingTask => chatTask(text, [], history);
@@ -295,13 +295,14 @@ export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Re
 
 // Chat, team and Tool Engine all rank candidates through IntelligentRouter. Connections billed per API call are
 // deliberately excluded here; Auto only routes across subscription providers.
-export function pickTool(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject = false, history: ChatTurn[] = [], left: Partial<Record<ProviderId, number>> = {}, router: IntelligentRouter = new IntelligentRouter(), statuses: ProviderStatus[] = []): { provider: ProviderId; reason: string } {
+// extra: more about the task (the chat sets planning for a call that writes a plan, so the tool that plans best is chosen).
+export function pickTool(text: string, attachments: { kind: string }[], ready: ProviderId[], inProject = false, history: ChatTurn[] = [], left: Partial<Record<ProviderId, number>> = {}, router: IntelligentRouter = new IntelligentRouter(), statuses: ProviderStatus[] = [], extra: Partial<RoutingTask> = {}): { provider: ProviderId; reason: string } {
   const withUsage = ready.filter((provider) => (left[provider] ?? 100) > EXHAUSTED_PERCENT);
   const workspaceCapable = withUsage.filter((provider) => !inProject || !TEXT_ONLY_TOOLS.has(provider));
   // Keep text-only subscriptions available as a fallback when every workspace-capable provider is
   // exhausted. They can still answer or plan; actual file work is assigned to the project team.
   const compatible = workspaceCapable.length ? workspaceCapable : withUsage;
-  const task = chatTask(text, attachments, history);
+  const task = { ...chatTask(text, attachments, history), ...extra };
   const candidates: RoutingCandidate[] = compatible.flatMap((provider) => {
     const status = statuses.find((item) => item.provider === provider);
     const offered = status?.models.filter((model) => !sharedLimits.limit(provider, model.id) && model.id !== "auto" && model.id !== "default") ?? [];
@@ -479,16 +480,22 @@ export class ChatService {
     const leadTools: ToolId[] = payload.provider === AUTO ? [...ready, ...(builtIn && !ready.includes(builtIn as ProviderId) ? [builtIn] : [])] : [payload.provider];
     const leadCandidates = strict && (payload.provider === AUTO || payload.model === AUTO) ? leadTools.flatMap((tool) => modelCandidates(tool, statuses())) : [];
     // The phase is the work this message asks for, not the earlier conversation's (continuity keeps a Lead that suits).
-    const leadTask: RoutingTask = { ...chatTask(payload.text, attachments, []), discovery: true, ...(builtIn ? { qualityFirst: true } : {}) };
+    // A message the Manager plans in this very call (the prompt carries the planning instructions: a build request, a
+    // replan, the plan mode) is routed as planning before it is sent: the Lead and Auto choose for the plan, at the
+    // planning floor (planningEffortFloor), not for a reply. The same check as the prompt's (willPlan), so the two agree.
+    const plansNow = willPlan(payload.text, payload.history, payload.team, "auto", strict);
+    const planning: Partial<RoutingTask> = plansNow ? { discovery: true, planning: true } : {};
+    const leadTask: RoutingTask = { ...chatTask(payload.text, attachments, []), discovery: true, ...(plansNow ? { planning: true } : {}), ...(builtIn ? { qualityFirst: true } : {}) };
     const decideLead = (assessed?: RouteAssessment): LeadDecision | null => (leadCandidates.length ? chooseLead(this.router, leadTask, leadCandidates, payload.lead ?? null, this.now(), assessed) : null);
     let leadDecision = decideLead();
     // Who answers this message: the router's cheapest sufficient model for it (with the conversation), unless it is the
     // Lead's kind of work. `onTool` keeps a later re-decision on the tool the reply was already sent to.
-    const answerTask: RoutingTask = { ...chatTask(payload.text, attachments, payload.history), ...(builtIn ? { qualityFirst: true } : {}) };
+    const answerTask: RoutingTask = { ...chatTask(payload.text, attachments, payload.history), ...planning, ...(builtIn ? { qualityFirst: true } : {}) };
     const answerFor = (decision: LeadDecision | null, assessed?: RouteAssessment, onTool?: ToolId): { choice: RoutingChoice; byLead: boolean } | null => {
       if (!decision) return null;
       const byLead = { choice: decision.choice, byLead: true };
-      if (decision.leadLevel && (!onTool || decision.lead.provider === onTool)) return byLead;
+      // A plan is the Lead's work, whatever the words' level.
+      if ((decision.leadLevel || plansNow) && (!onTool || decision.lead.provider === onTool)) return byLead;
       const pool = onTool ? leadCandidates.filter((c) => c.provider === onTool) : leadCandidates;
       const choice = this.router.choose(answerTask, pool, assessed ? { assessment: assessed } : {});
       if (!choice) return byLead;
@@ -496,11 +503,20 @@ export class ChatService {
     };
     let answering = answerFor(leadDecision);
     const routed: { provider: ToolId; reason: string } | null = leadDecision && answering && payload.provider === AUTO ? { provider: answering.choice.provider as ToolId, reason: answering.byLead ? leadDecision.why : `${explainChoice(answering.choice)} ${leadDecision.why}` }
-      : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()) : null;
+      : payload.provider === AUTO && !ready.length && builtIn ? { provider: builtIn, reason: "Orqestra AI answers." } : payload.provider === AUTO ? pickTool(payload.text, attachments, ready, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses(), planning) : null;
     const provider: ToolId = routed ? routed.provider : (payload.provider as ToolId);
-    const automaticChoice = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : payload.model === AUTO || routed ? autoModelChoice(provider, payload, attachments, statuses(), this.router) : null;
+    const purpose = plansNow ? "planning" as const : "reply" as const;
+    // Every plan reasons at least at the planning floor (high for substantial work, xhigh for exceptional work), whoever
+    // writes it and on every AI that offers levels. Only a level the person chose themselves, with their model, is kept.
+    const personChoseEffort = !(payload.model === AUTO || routed) && Boolean(payload.effort);
+    const atPlanFloor = <T extends { model: string | null; effort: string | null; choice?: RoutingChoice | null }>(picked: T, on: ToolId, assessment?: RouteAssessment | null): T => {
+      if (!plansNow || personChoseEffort || !picked.model) return picked;
+      const effort = planEffortOn(on, picked.model, picked.effort, assessment ?? picked.choice ?? this.router.assess(answerTask), statuses());
+      return effort === picked.effort ? picked : { ...picked, effort, ...(picked.choice ? { choice: { ...picked.choice, effort } } : {}) };
+    };
+    const automaticChoice = answering ? atPlanFloor({ model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice }, provider) : payload.model === AUTO || routed ? atPlanFloor(autoModelChoice(provider, payload, attachments, statuses(), this.router, purpose), provider) : null;
     const model = automaticChoice ? automaticChoice.model : payload.model;
-    let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
+    let selectedEffort = automaticChoice ? automaticChoice.effort : atPlanFloor({ model: payload.model, effort: payload.effort }, provider).effort;
     const sentAt = this.now();
     // A message with a picture is about that picture: "What is in this picture?" asks for no drawing.
     const withPicture = attachments.some((a) => a.kind === "image");
@@ -623,7 +639,7 @@ export class ChatService {
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
           const nextAnswer = answerFor(leadDecision, advised, provider);
           if (nextAnswer) answering = nextAnswer;
-          const again = answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, statuses(), this.router, "reply", advised);
+          const again = atPlanFloor(answering ? { model: answering.choice.model, effort: answering.choice.effort, choice: answering.choice } : autoModelChoice(provider, payload, attachments, statuses(), this.router, purpose, advised), provider, advised);
           if (again.model && again.choice) { selectedModel = again.model; selectedEffort = again.effort; routeChoice = again.choice; }
         }
         const presentation = presentationLabel(visualKinds);
@@ -859,14 +875,18 @@ export class ChatService {
               }
               return planRules(base);
             };
-            // Every plan reasons at least at the planning floor (high for substantial work, xhigh for exceptional work),
-            // whoever writes it. Only a level the person chose themselves, with their model, is kept as it is.
-            const personChoseEffort = !(payload.model === AUTO || routed) && Boolean(payload.effort);
+            // Every plan reasons at least at the planning floor (personChoseEffort above).
             // The Lead's plan: judged by the planning work, or by the Lead's own decision when that rated it higher.
             const leadPlanAssessment = (): RouteAssessment => { const rules = planRules(); return rules.score > leadDecision!.choice.score ? rules : leadDecision!.choice; };
             const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: planEffortOn(tool, leadDecision!.choice.model, leadDecision!.choice.effort, leadPlanAssessment(), statuses()) }
               : (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: personChoseEffort ? selectedEffort : planEffortOn(tool, selectedModel, selectedEffort ?? null, planRules(), statuses()) } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning", await planAssessment());
             const planModel = planChoice.model ?? selectedModel;
+            // The label under the reply names who wrote the plan: updated when the plan's model or level is not the first call's.
+            if (planModel && planModel !== "default" && planModel !== AUTO && (planModel !== selectedModel || (planChoice.effort ?? null) !== (selectedEffort ?? null))) {
+              const decided = "choice" in planChoice && planChoice.choice ? planChoice.choice : leadPlans ? { ...leadDecision!.choice, effort: planChoice.effort ?? null } : null;
+              const route = decided ? routeDetails(tool, decided) : routeChoice && routeChoice.model === planModel ? routeDetails(tool, { ...routeChoice, effort: planChoice.effort ?? null }) : chosenRoute(tool, planModel, planChoice.effort ?? null);
+              emit(payload.requestId, { type: "route", route: { ...route, ...(presentation ? { presentation } : {}), ...(leadDecision ? { lead: { ...leadInfo(leadDecision), answeredBy: leadPlans || answering?.byLead !== false ? "lead" : "other" } } : {}) } });
+            }
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             // A plan may name Library files, but no more are asked for while planning.
             const second = adapterOf(this.adapters, tool).chat({ ...withLibrary(tool, libraryDir && !files ? libraryListing(libraryDir, false) : null), provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
@@ -940,10 +960,10 @@ export class ChatService {
           if (isProviderId(tool) && !signedOut) sharedLimits.exhausted(tool, failure.resetsAt, failure.limitModel);
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
-          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()); }
+          try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses(), planning); }
           catch { emit(payload.requestId, failure); break; }
           tool = next.provider;
-          const nextChoice = autoModelChoice(tool, payload, attachments, statuses(), this.router);
+          const nextChoice = atPlanFloor(autoModelChoice(tool, payload, attachments, statuses(), this.router, purpose), tool);
           selectedModel = nextChoice.model;
           selectedEffort = nextChoice.effort;
           emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: signedOut ? "The previous AI's sign-in has expired; switching to another signed-in AI. Sign in to it again in AI accounts." : "The previous AI reached its usage limit; switching to an available AI.", restart: true });

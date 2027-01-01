@@ -49,11 +49,15 @@ export function chooseLead(router: IntelligentRouter, task: RoutingTask, candida
   const assessment: RouteAssessment = { ...base, requiredQuality: Math.max(base.requiredQuality, LEAD_QUALITY) };
   const all = router.rank(task, candidates, { assessment });
   if (!all.length) return null;
+  // Strength is judged without the planning floor and the strong-work level, which leave out a model's lower levels:
+  // otherwise a model with levels would be compared at its highest one.
+  const judged = router.rank({ ...task, planning: false }, candidates, { assessment, judgeOnly: true });
   const same = (o: { provider: string; model: string }, m: { provider: string; model: string }) => o.provider === m.provider && o.model === m.model;
   // How strong a model is at this work, compared at its medium level (or its only level), so a model with many
   // levels does not look stronger, or good enough to lead, only because its highest level is counted.
   const strength = (m: { provider: string; model: string }) => {
-    const options = all.filter((o) => same(o, m));
+    const options = judged.filter((o) => same(o, m));
+    if (!options.length) return all.filter((o) => same(o, m)).reduce((a, b) => (a.expectedQuality >= b.expectedQuality ? a : b)).expectedQuality;
     return (options.find((o) => o.effort === "medium") ?? options.find((o) => o.effort === null) ?? options.reduce((a, b) => (a.expectedQuality >= b.expectedQuality ? a : b))).expectedQuality;
   };
   // Only models strong enough to lead may lead; when none is, every available model may.

@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { adviseAssessment, assessTask, explainChoice, FRONTIER_SCORE, IntelligentRouter, planningEffort, planningEffortFloor, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
+import { adviseAssessment, assessTask, explainChoice, FRONTIER_SCORE, IntelligentRouter, modelTier, planningEffort, planningEffortFloor, qualityForScore, RoutingTelemetry, strongWorkEffort, type RoutingCandidate } from "./intelligent-routing.js";
+import { profileOf } from "./model-profiles.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -347,11 +348,11 @@ describe("planning effort floor, for every AI company", () => {
     expect(planningEffort(E, null, "low")).toBe("low");
   });
 
-  it("plans an ambitious build (the racing game) at xhigh; the same message as a reply stays on the cheapest level", () => {
+  it("plans an ambitious build (the racing game) at xhigh; the same message as a reply reasons at the strong-work level", () => {
     expect(assessTask(plan(RACE)).score).toBeGreaterThanOrEqual(FRONTIER_SCORE);
     expect(router().choose(plan(RACE), codex)?.effort).toBe("xhigh");
     const reply = { surface: "chat" as const, text: RACE, message: RACE, discovery: true };
-    expect(router().choose(reply, codex)?.effort).toBe("low");
+    expect(router().choose(reply, codex)?.effort).toBe("high");
   });
 
   it("plans a medium build at high", () => {
@@ -377,5 +378,59 @@ describe("planning effort floor, for every AI company", () => {
       { provider: "claude", model: "claude-sonnet-5-5", efforts: ["low", "medium", "high"] },
     ];
     expect(router().choose(plan(RACE), claude)).toMatchObject({ model: "claude-opus-5-5", effort: "xhigh" });
+  });
+});
+
+// G3 and G4 (docs/ai-arkitektur-rotorsaker.md): the quality a task needs keeps growing with its difficulty instead of
+// stopping at 4.6, strong work reasons at least at high on every AI (subscriptions included), and Claude's models are
+// ranked by what they can do, with levels of their own.
+describe("quality first for strong work, and Claude ranked fairly", () => {
+  const E = ["low", "medium", "high", "xhigh", "max"];
+  const codex: RoutingCandidate[] = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"].map((model) => ({ provider: "codex", model, efforts: E.slice(0, 4), tier: modelTier(model), strengths: ["code", "test", "security", "data"] }));
+  const claude: RoutingCandidate[] = ["opus", "sonnet", "haiku"].map((model) => ({ provider: "claude", model, efforts: E, tier: modelTier(model), strengths: ["chat", "writing", "research", "design", "security", "code"] }));
+  const router = () => new IntelligentRouter(new RoutingTelemetry());
+  const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+  const chat = (text: string) => ({ surface: "chat" as const, text, message: text });
+
+  it("the quality needed grows with the score, past the old 4.6", () => {
+    expect([0, 1, 2, 2.5, 3, 3.5, 5].map(qualityForScore)).toEqual([2.5, 3.3, 4.1, 4.5, 4.8, 4.9, 4.9]);
+    expect(assessTask({ ...chat(RACE), discovery: true }).requiredQuality).toBe(4.9);
+    expect(adviseAssessment(assessTask(chat("Förklara skillnaden mellan två saker")), { level: 5, why: "" }).requiredQuality).toBe(4.8);
+  });
+
+  it("strong work reasons at least at high on a subscription; ordinary work may use medium; simple work stays cheap", () => {
+    expect(strongWorkEffort(1.5)).toBeNull();
+    expect(strongWorkEffort(2)).toBe("medium");
+    expect(strongWorkEffort(3)).toBe("high");
+    const build = router().choose({ ...chat(RACE), discovery: true }, [...codex, ...claude])!;
+    expect(["high", "xhigh", "max"]).toContain(build.effort);
+    expect(build.expectedQuality).toBeGreaterThanOrEqual(4.9);
+    // A quick question and a small edit keep the light model at its cheapest level.
+    for (const text of ["Vad är huvudstaden i Norge?", "Hej!", "Byt namn på knappen till Spara"]) {
+      const quick = router().choose(chat(text), [...codex, ...claude])!;
+      expect(quick.model, text).toMatch(/luna|haiku/);
+      expect(quick.effort, text).toBe("low");
+    }
+  });
+
+  it("a judging step keeps every level (judgeOnly)", () => {
+    const task = { ...chat(RACE), discovery: true };
+    expect(router().rank(task, codex).some((o) => o.effort === "medium")).toBe(false);
+    expect(router().rank(task, codex, { judgeOnly: true }).some((o) => o.effort === "medium")).toBe(true);
+  });
+
+  it("Claude Code's Opus has a real profile and levels: it reaches the ambitious bar and gets a level from the planning floor", () => {
+    expect(profileOf("opus")?.name).toBe("Claude Opus");
+    expect(modelTier("opus")).toBe("strong");
+    // Sonnet and Haiku keep their price classes by name.
+    expect([modelTier("sonnet"), modelTier("haiku")]).toEqual(["standard", "light"]);
+    const plan = router().choose({ ...chat(RACE), discovery: true, planning: true }, claude)!;
+    expect(plan).toMatchObject({ provider: "claude", model: "opus", sufficient: true });
+    expect(plan.effort).toBe("xhigh");
+    const build = router().choose({ ...chat(RACE), discovery: true }, claude)!;
+    expect(build.model).toBe("opus");
+    expect(build.effort).not.toBeNull();
+    // With both tools, an ambitious build is a fair contest: Opus is good enough to win it, not ruled out by its name.
+    expect(router().rank({ ...chat(RACE), discovery: true, planning: true }, [...codex, ...claude]).filter((o) => o.sufficient).some((o) => o.model === "opus")).toBe(true);
   });
 });

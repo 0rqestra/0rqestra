@@ -68,7 +68,7 @@ export function chooseOrchestrator(router: IntelligentRouter, task: RoutingTask,
   const isTop = (model: string) => (named.size ? named.has(model) : isTopModel(model));
   // Step 1 is never a top model and never a weak one: the strongest of the rest at leading quality, at its medium level.
   const firstAssessment: RouteAssessment = { ...rules, score: Math.min(rules.score, FRONTIER_SCORE - 0.01), advice: null, requiredQuality: Math.max(rules.requiredQuality, LEAD_QUALITY) };
-  const ranked = router.rank(task, candidates.filter((c) => !isTop(c.model)), { assessment: firstAssessment, budgetMicros: options.budgetMicros ?? null });
+  const ranked = router.rank(task, candidates.filter((c) => !isTop(c.model)), { assessment: firstAssessment, budgetMicros: options.budgetMicros ?? null, judgeOnly: true });
   const byModel = new Map<string, RoutingChoice & { rank: number }>();
   for (const o of ranked) {
     const known = byModel.get(key(o));
