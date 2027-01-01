@@ -36,9 +36,9 @@ const agents: TeamAgent[] = [
   { id: "b1", name: "Bea", role: "Developer", priority: 1, tool: "claude", model: null, effort: null },
   { id: "r1", name: "Vera", role: "Code Reviewer", priority: 1, tool: "codex", model: null, effort: null },
 ];
-const plan = { goal: "Notes", tasks: [{ id: "t1", title: "Notes", role: "Developer", goal: "Write notes.js.", dependsOn: [], deliverables: ["notes.js"] }] };
-// What the window sends with a start and with a Retry: balanced routing (the default) picks the light model for a
-// developer's work.
+const plan = { goal: "Build a notes app", tasks: [{ id: "t1", title: "Notes", role: "Developer", goal: "Write notes.js.", dependsOn: [], deliverables: ["notes.js"] }] };
+// What the window sends with a start and with a Retry: balanced routing (the default) puts a developer's core work on
+// the strong model, because the project (building an app) is rated strong (routing.ts projectNeed).
 const settings = { routing: "balanced", toolModels: { claude: [{ id: "haiku", efforts: [] }, { id: "opus", efforts: [] }] }, budget: { maxMicros: 2_000_000, spentMicros: 0 } };
 const finished = (launch: (emit: (id: string, e: TeamEvent) => void) => void) => new Promise<TeamEvent[]>((resolve) => {
   const events: TeamEvent[] = [];
@@ -53,7 +53,7 @@ describe("a retry after a restart", () => {
     const service = () => new TeamService({ claude, codex }, () => dir, () => dir, undefined, () => null, store);
     const first = service();
     await finished((emit) => first.launch(first.prepare({ runId: "run-r", projectId: "proj", agents, mode: "team", plan, ...settings }), emit));
-    expect(claude.models).toEqual(["haiku"]);
+    expect(claude.models).toEqual(["opus"]);
 
     // The app restarts and Claude's limit has reset. The card asks for backups first (that rebuilds the run without
     // the settings); then the Retry sends the settings as they are now.
@@ -64,7 +64,7 @@ describe("a retry after a restart", () => {
     expect(prepared.kept.routing).toBe("balanced");
     expect(prepared.kept.budget).toEqual({ maxMicros: 2_000_000, spentMicros: 0 });
     const events = await finished((emit) => second.launchRetry(prepared, emit));
-    expect(claude.models).toEqual(["haiku", "haiku"]);
+    expect(claude.models).toEqual(["opus", "opus"]);
     expect(events.filter((e) => e.type === "run-finished").at(-1)).toMatchObject({ status: "done" });
   });
 });

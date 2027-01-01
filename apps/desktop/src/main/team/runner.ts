@@ -1,7 +1,7 @@
 import { asSignInProblem } from "../providers/auth-failure";
 import { budgetSettings, CostReservations, estimateRequests, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop, type CostHold } from "./request-budget";
 import { upstreamFamily } from "../quality-policy";
-import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
+import { EXPLICIT_ONLY, FRONTIER_ONLY, planningEffort } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
 import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
 import { createHash, randomUUID } from "node:crypto";
@@ -25,7 +25,7 @@ import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabili
 import { resolveHandoff, type LibraryReader, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
-import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
+import { belowNeed, effortFloor, floorNeed, routeModel, routingNeed, type ProjectNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
@@ -278,6 +278,9 @@ export interface RunOptions {
   pool?: ProviderId[];
   // AI & Billing: how a model is chosen per request (routing.ts), from the models each AI offers. Absent: defaults.
   routing?: RoutingMode;
+  // The project's own assessment (routing.ts projectNeed, made where the run is created): the floor for every core
+  // task's model and reasoning level, so a terse task of an ambitious build is not routed as trivial.
+  projectNeed?: ProjectNeed;
   toolModels?: Partial<Record<string, ToolModel[]>>;
   router?: IntelligentRouter;
   // The team as it is now (the window sends changes during a run): a queued task is checked against it again right
@@ -1340,26 +1343,42 @@ The user answered: ${q.answer}`);
     const managerChose = Boolean(meta.model && this.allowed(agent.tool, meta.model) && agent.models?.includes(meta.model));
     let model = managerChose ? meta.model! : agent.model;
     let effort = agent.effort;
-    // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
+    // Routing fills in where the agent runs on its AI's default model (a model the person locked for their agent always
+    // wins). It also raises a lighter model the Manager (or the app) set for a core task to the project's floor
+    // (routing.ts projectNeed), and says so on the run card.
     const planTask = this.o.plan.tasks.find((t) => t.id === meta.taskId);
-    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default" || agent.model === "auto") ? planTask : undefined;
-    if (task && this.o.routing) {
+    const retryLevel = Math.max(0, meta.attempt - 1);
+    const project = this.o.projectNeed?.need ?? null;
+    const need = this.o.routing && planTask ? routingNeed(this.o.routing, planTask, meta.kind, retryLevel, project) : null;
+    const floor = this.o.routing && planTask ? floorNeed(planTask, meta.kind, project) : null;
+    const unset = (m: string | null | undefined) => !m || m === "default" || m === "auto";
+    const raise = Boolean(floor && !agent.modelPinned && !unset(model) && belowNeed(model!, floor));
+    const task = this.o.routing && ((!managerChose && unset(agent.model)) || raise) ? planTask : undefined;
+    if (task && this.o.routing && need) {
       const offered = (this.o.toolModels?.[agent.tool] ?? []).filter(m => this.allowed(agent.tool, m.id));
-      const retryLevel = Math.max(0, meta.attempt - 1);
-      const need = routingNeed(this.o.routing, task, meta.kind, retryLevel);
       const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review", discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel };
       const routed = routeModel(need, offered, this.o.router, this.o.routing === "automatic" ? routeSignals : undefined, agent.tool);
+      const lighter = model;
       if (routed.model) {
         model = routed.model;
         const efforts = offered.find((m) => m.id === routed.model)?.efforts ?? [];
         effort = routed.effort ?? (effort && efforts.includes(effort) ? effort : null);
-      } else if (routed.effort && !effort) effort = routed.effort;
+      } else if (raise && !belowNeed(agent.model ?? "default", floor!)) model = agent.model;
+      else if (routed.effort && !effort) effort = routed.effort;
+      if (raise && model !== lighter) {
+        const note = `Task ${task.id}: ${lighter} was set for this ${meta.kind === "review" ? "review" : "task"}, but the project is rated ${project} (${this.o.projectNeed!.reasons.slice(0, 3).join(", ") || "its goal"}), so it ran on ${model ?? "the AI's default model"}.`;
+        if (!this.notices.includes(note)) this.notices.push(note);
+      }
     }
     // The Manager's level for the task, unless a level is set on the agent: the nearest one the model that runs offers.
     if (meta.effort && !agent.effort) {
       const level = taskLevel(raisedLevel(meta.effort, meta.attempt - 1), this.o.toolModels?.[agent.tool]?.find((m) => m.id === model)?.efforts);
       if (level) effort = level;
     }
+    // Strong core work reasons at least "high" (one level more per failed attempt) where the model offers levels, whatever
+    // the Manager or routing chose; a model the person locked, or a level set on the agent that still applies, is kept.
+    const least = need && planTask && !agent.modelPinned && !(agent.effort && effort === agent.effort) ? effortFloor(planTask, meta.kind, retryLevel, project) : null;
+    if (least) effort = planningEffort(this.o.toolModels?.[agent.tool]?.find((m) => m.id === model)?.efforts, least, effort ?? null);
     if (this.o.playbook && planTask && !planTask.open && (meta.kind === "worker" || meta.kind === "review")) {
       if (this.o.sharedContext?.()?.resources.some(({ document }) => document && document.kind !== "playbook" && document.kind !== "proposal")) {
         await this.o.refreshSharedContext?.();
@@ -1540,7 +1559,7 @@ The user answered: ${q.answer}`);
     const other = atMost(open.filter((m) => !families.has(upstreamFamily(m.id))));
     const choices = other.length ? other : atMost(open);
     if (!choices.length) return null;
-    const need = task ? routingNeed("automatic", task, kind, Math.max(0, attempt - 1)) : modelTier(failed);
+    const need = task ? routingNeed("automatic", task, kind, Math.max(0, attempt - 1), this.o.projectNeed?.need) : modelTier(failed);
     const routed = routeModel(need, choices, this.o.router, task ? { surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), role: task.role } : undefined, tool);
     const model = routed.model ?? choices[0]!.id;
     return { model, effort: routed.model ? routed.effort : null };
@@ -3381,8 +3400,8 @@ The user answered: ${q.answer}`);
           strengths,
         }));
       });
-      const need = routingNeed("automatic", task, "worker", Math.max(0, attempt - 1));
-      const choice = this.o.router.choose({ surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel: Math.max(0, attempt - 1), explicitNeed: need }, candidates, { avoid });
+      const need = routingNeed("automatic", task, "worker", Math.max(0, attempt - 1), this.o.projectNeed?.need);
+      const choice = this.o.router.choose({ surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel: Math.max(0, attempt - 1), explicitNeed: need }, candidates, { avoid, minEffort: effortFloor(task, "worker", Math.max(0, attempt - 1), this.o.projectNeed?.need) });
       if (choice) return { ...agent, tool: choice.provider as ToolId, model: choice.model === "default" ? null : choice.model, effort: choice.effort, models: [], ready: true };
     }
     const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => !this.allowed(t as ToolId) || this.exhausted.has(t as ToolId) || this.out.has(t) });
