@@ -286,3 +286,38 @@ Från Windows, för körningen "Test 3 bilspel":
 - Projektets `package.json`, om det finns en.
 
 Webbläsarlagringen (`Local Storage\leveldb`) innehåller också allt, men den innehåller alla chattar och ska bara skickas om Philip vill.
+
+## Genomfört i fas 0 och fas 1 (1 januari 2027)
+
+Allt nedan finns på `Philip` och är **provat bara med simulerade AI:er** (`packages/provider-fake` och fakes i proven):
+`npm run check` 544 testfiler och 5600 prov, och `npm run build:web`, gröna på `3226ac17`. **Ingen körning med riktiga
+modeller har gjorts**, och ingenting är provat i den riktiga appen på Windows. Det är nästa steg.
+
+| Steg | Vad som byggts | Grundorsak |
+|---|---|---|
+| 1 | Planen routas som planering i första anropet och i omplaneringen: stark modell på planeringsnivån, för Codex och Claude. En ny etikett visas när planeringsanropet byter modell. | G2 |
+| 2 | Arbetarnas routning efter projektets verkliga svårighet: en byggnad i flera delar ger varje kärnuppgift en stark modell på minst High, i alla lägen. `retryLevel` gäller överallt. En modell som personen valt behålls. | G5 |
+| 3 | Routerns kvalitetskrav växer med svårigheten (taket 4,6 är borta). Claude får nivåer (low–max) och "code" som styrka, och Opus en riktig profil. Starkt arbete får en lägsta nivå även för prenumerationer. | G3, G4 |
+| 4 | Ärlig status: överhoppad visuell granskning syns med skäl, raden om vad som inte provats står kvar, "Deploy refused" visas, "Not verified yet" bara efter en riktig publicering. Körningen kan exporteras som JSON, med sökvägar och nycklar borttagna. | G10, G12 |
+| 5 | Ambitionen når fram: `brief.ambition` med personens egna ord, personens meddelande (`Plan.request`) till arbetare och granskare, en rubrik 1–5 i stället för "first version", och helhetsgranskning även i teamläget. | G8, G9 |
+| 6 | "Agents use tools" (på i Dev, av i Commercial): varje uppgift i en egen kopia av projektet i temp, Claude Code med Bash och Codex med `workspace-write`, 80 varv. Leveransen går genom den vanliga kontrollen. Granskarna, även granskaren av hela jobbet, får en egen kopia som kastas efteråt. Agentvakten är oförändrad, och nycklar tas bort ur miljön. | G1 |
+| 7–8 | Arbetsläget väljs före planeringen: `lead`, `lead_specialists` eller `team`. En sammanhängande produkt får alltid en huvudutvecklare. Specialister används bara när planen har formen skelett, delar och ihopsättning, annars blir det `lead`. Planeringsreglerna följer läget när agenterna har verktyg. Beroenden i `package.json` slås ihop. | G6, G7 |
+| 9 | Produkten går att starta: `orqestra.json` och `PlanProduct.run`, med ordningen orqestra.json → plan → start/dev/build → index.html. Appar startas i sandlådan för den visuella granskningen, med ett interaktionsprov (tangenter, klick, bildrutor och konsolfel). | G10, G11, G12 |
+| 10 | "Max quality": två byggen från olika AI-familjer i var sin kopia, en blind domare (poängen räknas i kod), vinnaren läggs in med Undo och får en förbättringsrunda. Budgeten delas upp, och blir den för liten byggs det en gång. | A5 |
+| 11 | Benchmarken: spåren orq-team (från Managern), orq-lead, `claude -p` och `codex exec`. Baslinjen är `669733b4` (`--app-ref`). Åtta fasta uppgifter, produktbedömning med Playwright, domare (simulerade i proven, riktiga bara med `--real-judges`) och statistik (Wilson, bootstrap, Pareto). Körinstruktionen finns i `benchmarks/orqestra-vs-claude-code/KORNING.md`. **Den har inte körts.** | G13 |
+
+**Inte gjort, eller bara delvis:**
+
+- Molnets `apps/cloud/.../detect.ts` är orörd, eftersom molnet ligger utanför programmet. Skrivbordsappen använder den nya resolvern.
+- Max quality finns inte i webbversionen (shimmen saknar `team.maxQuality`). Ett Max quality-bygge kan inte återupptas efter en omstart av appen.
+- Stop i den visuella granskningen når inte sandlådan.
+
+**Risker och öppna beslut (förslag, inte beslut):**
+
+- **Codex nätverk:** i teamets verktygsläge når Codex alla värdar, inte bara paketregistret, för att kunna installera bibliotek. Claude Code har samma läge. Att begränsa nätverket till registret kräver en proxy i sandlådan.
+- **Sonnet och Haiku har fortfarande uppskattade profiler.** Med Sonnets riktiga profil i Opus prisklass vinner Opus alltid, och kodarbetet går till Codex. I en billigare klass går det mesta kodarbetet till Claude. Det behöver Philips beslut.
+- **Lägsta nivå för prenumerationer:** starkt arbete körs minst på medium eller high, vilket drar mer av prenumerationerna. Det följer beslut 3.
+- **Läget räknas om vid start:** det kan bli ett annat än det som valdes före planeringen. Då faller körningen tillbaka på `lead`.
+
+**Nästa steg:** Philip kör det lilla programmet på Windows enligt `KORNING.md`: först baslinjen på `669733b4`, sedan
+`Philip`. Racingprompten × 4 spår × 3 upprepningar. Det kräver Philips godkännande av användningen (fas 2, steg 12).
