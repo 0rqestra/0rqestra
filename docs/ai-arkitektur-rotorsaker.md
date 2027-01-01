@@ -261,7 +261,16 @@ Huvudutvecklaren får själv eskalera genom att dela ut områden. Vi delar inte 
     - **Mål:** O-lead eller O-team vinner mot det bästa ensamma spåret med nedre 95 %-gräns över 50 %, till högst 1,2 gånger dess kostnad.
     - En baslinjemätning före fas 1 och en efter.
 
-## Beslut som behövs från Philip
+## Philips beslut (1 januari 2027)
+
+Beslut, svarade i sessionen:
+
+1. **Verktyg:** ja. Teamets agenter får köra kommandon i projektets sandlåda, först bakom en flagga. Agentvakten är oförändrad.
+2. **Bibliotek:** ja, när agenterna har verktyg. Produkten får då ett definierat startkommando.
+3. **Kvalitet före kostnad** är standard för byggen: planering på High eller XHigh och starka modeller för kärnuppgifter. Lätta modeller används bara för enkla deluppgifter.
+4. **Benchmark:** först en liten baslinje, racingprompten × 4 spår × 3 upprepningar (cirka 12 byggen), före och efter fas 1. Varje körning startas först när harnessen är klar och Philip har sett upplägget.
+
+## Frågorna som ställdes till Philip
 
 1. **Verktyg för teamets agenter:** får de köra kommandon (npm, starta produkten) i projektets sandlåda? Agentvakten är oförändrad: ingen push, ingen pull request, inga nycklar. (Fas 1 bygger på det.)
 2. **Bibliotek i produkter:** får de använda npm-paket och bundlare (till exempel three.js)? Det kräver nätverk till paketregistret i sandlådan.
