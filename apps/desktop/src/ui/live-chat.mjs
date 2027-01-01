@@ -629,7 +629,10 @@ export function parsePlan(raw) {
     for (const t of parsed) t.dependsOn = [...new Set(t.dependsOn.filter((d) => d !== t.id))];
     const rules = Array.isArray(value?.rules) ? value.rules.filter((r) => typeof r === 'string') : [];
     const team = planTeam(value?.team);
-    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) } };
+    // The product brief (vision, quality goals, what was not asked for) goes to the main process as written; it is
+    // validated there (main/team/plan.ts parseBrief), and every agent works toward it.
+    const brief = value?.brief && typeof value.brief === 'object' && !Array.isArray(value.brief) ? value.brief : null;
+    return { body, plan: { goal, tasks: parsed, products: planProducts(value?.products), ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}), ...(brief ? { brief } : {}) } };
   } catch {
     return { body: source, plan: null };
   }

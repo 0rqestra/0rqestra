@@ -50,6 +50,8 @@ import {readProjectsOpen,saveProjectsOpen,shownProjects} from './sidebar-ui.mjs'
 import {AgentPanel} from './AgentPanel.jsx';
 import {MemoryDialog} from './Memory.jsx';
 import {replanAnswered,restOfPlan,runFiles} from './calm-run.mjs';
+// Plans with features the person did not ask for (main/team/scope.ts): held, and the Manager asked to plan without them.
+import {planScope} from './plan-scope.mjs';
 import {START_IDEAS,isNewUser} from './onboarding.mjs';
 import {archiveChat,archiveSpace,chatMeta,chatOfMessage,closeTab,createSpace,mapAllChats,mapChatMessages,mapMessage,messagesOf,moveChat,moveSpace,openTabs,renameSpace,setChatMeta,withTabs} from './spaces.mjs';
 import {projectActivity} from './activity.mjs';
@@ -1163,6 +1165,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       .then(result=>patchMessage(projectId,messageId,m=>put(m,()=>({checking:false,result,at:Date.now()}))))
       .catch(error=>patchMessage(projectId,messageId,m=>put(m,()=>({checking:false,at:Date.now(),result:{kind:'unavailable',advice:['wait'],message:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')}}))));
   }
+  // The plan adds what the person did not ask for: the Manager plans again without it (an automatic message, so its words
+  // never count as the person's own in the next check).
+  function planWithoutExtras(msg,scope,{quiet=false}={}){if(replyingHere||!scope?.text)return;if(!toolReady){if(!quiet)setToast(aiNote||'Connect the Manager to Claude Code, Codex, Gemini, Copilot or Kimi first.');return;}sendLive(scope.text,project.messages,[],{team:true,auto:'scope',codexOnly:codexOnlyOf(msg)});}
   function replanAroundTeam(result){if(replyingHere)return;if(!toolReady){setToast(aiNote||'Connect the Manager to Claude Code, Codex, Gemini, Copilot or Kimi first.');return;}sendLive(`Change the plan so it does not overlap my teammates' work. ${result?.message||''} Keep the same goal; move the overlapping work to other files or to later, or leave it to them.`);}
   // What a run left out of the folder goes back to the Manager. The main process first saves what it can now, and gives
   // the team the person's own version of what they changed themselves.
@@ -1270,6 +1275,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const m=project.messages.at(-1);if(!m||m.kind==='user'||m.planStarted||autoStarted.current.has(m.id))return;
     const plan=planOfMessage(m);
     if(!plan)return;
+    // Never starts by itself with features nobody asked for: the Manager is asked once to plan without them, after that the card waits for the person.
+    const scope=planScope(project.messages,m.id,plan);
+    if(scope.findings.length){autoStarted.current.add(m.id);if(scope.replan)planWithoutExtras(m,scope,{quiet:true});return;}
     if(!linkedTeam){autoStarted.current.add(m.id);if(!planControls(m,plan).noTeam)startPlan(m.id,plan);return;}
     // Shared project: what nothing holds starts now, the rest waits for the teammate and starts by itself (splitForCoordination).
     const split=splitForCoordination(plan,m.coordination?.result);if(!split.now)return;
@@ -1280,8 +1288,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const tools=forTeam(chatProviders,aiSettings).filter(s=>!codexOnly||s.provider==="codex");
     const shaped=teamForPlan(graph,plan,tools,i=>"preview"+i);
     const agents=teamAgents(moveStranded(shaped.graph,chatProviders,modelsOffWith(project.modelsOff,aiSettings,chatProviders,{team:true})).graph,chatProviders);
+    const scope=planScope(project.messages,msg.id,plan);
     return {
       codexOnly,
+      scope:scope.groups,onScopeReplan:scope.groups.length?()=>planWithoutExtras(msg,scope):null,
       // No agent can do the work (no AI subscription here, only API keys): the card says so instead of "Invalid team.",
       // and the plan does not start by itself, which failed and sent the work back to the Manager for nothing.
       noTeam:agents.length===0&&!(flavor.commercial&&runsOn(project,cloudDefaults)==='cloud'&&window.orqestra?.cloud),
