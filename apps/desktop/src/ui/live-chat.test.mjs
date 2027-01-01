@@ -382,6 +382,15 @@ describe('the Planner and re-planning', () => {
     expect(later).toContain('Files already in the project folder: padel/app/main.py, README.md.');
   });
 
+  it('gives the Manager what an unfinished task had done, and the product brief to keep', () => {
+    const brief = { summary: 'Not finished (Codex reached its usage limit). Done so far: Delivered race.js.', decisions: ['Fixed 60 Hz physics'], findings: [{ id: 't2.open1', title: 'Collisions are ignored' }], evidence: ['race.js'], unresolved: ['HUD lap counter'], given: false };
+    const text = replanMessage({ goal: 'Racer', status: 'paused', summary: '', files: [{ path: 'race.js' }], plan: { goal: 'Racer', brief: { vision: 'A fast arcade racer.', quality: ['Cars grip the road'], notAsked: ['Online play'] } }, tasks: [
+      { title: 'Race flow', role: 'Builder', status: 'blocked', note: 'Codex reached its usage limit.', brief, files: [] },
+    ] });
+    expect(text).toContain('- Race flow (Builder): blocked — Codex reached its usage limit.; Not finished (Codex reached its usage limit). Done so far: Delivered race.js.; decisions: Fixed 60 Hz physics; still to fix: Collisions are ignored; unresolved: HUD lap counter');
+    expect(text).toContain('Product brief of this work (keep it as the new plan\'s "brief"): A fast arcade racer. | quality: Cars grip the road | not asked for: Online play');
+  });
+
   it('asks for the files that never reached the folder, and does not count them as there', () => {
     const run = { goal: 'Log', status: 'done', summary: '', files: [{ path: 'index.html' }, { path: 'app.js' }], tasks: [{ title: 'Page', role: 'Builder', status: 'done', files: [] }] };
     const text = replanMessage(run, [], [{ path: 'app.js', why: 'No reviewer approved it.', needsTeam: true }]);

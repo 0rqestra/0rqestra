@@ -21,7 +21,7 @@ import { quickFixAgent, quickFixTriage } from "./quick-fix";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
-type Prepared = { mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number };
+type Prepared = { earlier?: EarlierWork[]; mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number };
 // Agents working side by side, as the person set it (the Manager is one more); null: the engine decides.
 const agentsAtOnce = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v > 0 ? Math.min(v, 9) : null);
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
@@ -36,7 +36,7 @@ import { isRoutingMode, type RoutingMode, type ToolModel } from "./routing";
 import { toolLabel, type TaskReason } from "./recovery";
 import { MODEL_ID } from "../connections/openai-compatible";
 import { pruneHistory, RunSnapshot, undoRun } from "./history";
-import type { CheckpointStore, RunState } from "./checkpoint";
+import { earlierFiles, type CheckpointStore, type EarlierWork, type RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
 import { refreshKnownFiles } from "../workspace/run-folder";
 import type { LibraryView } from "../access/access-service";
@@ -134,7 +134,7 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { mode?: ModeChoice; playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number; bare?: boolean }
+interface KeptRun { earlier?: EarlierWork[]; mode?: ModeChoice; playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number; bare?: boolean }
 type ToolModels = Partial<Record<string, ToolModel[]>>;
 
 // The models each signed-in AI offers (from its status), for routing: only names the command line accepts.
@@ -261,6 +261,13 @@ export class TeamService {
     }
     const runId = v.runId;
     const projectId = v.projectId;
+    // The Manager's next round after a pause or a failure: the project's previous run left work unfinished on files this
+    // plan writes. Its tasks get what that work did (runner.ts earlier), and a plan that gave no product brief keeps the
+    // brief of the work it continues, so the agents that take over aim at the same product.
+    const previous = this.previousRun(projectId, runId);
+    const written = new Set(plan.tasks.flatMap((t) => t.deliverables.map((d) => d.toLowerCase())));
+    const earlier = (previous?.run.unfinished() ?? []).filter((w) => earlierFiles(w).some((f) => written.has(f.toLowerCase())));
+    if (earlier.length && !plan.brief && previous?.plan.brief) plan.brief = previous.plan.brief;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if (!forPreview && [...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
@@ -281,7 +288,7 @@ export class TeamService {
     // Step 4: solo or team for this run, as the person chose under Settings (auto by default).
     const mode: ModeChoice = isModeChoice(v.mode) ? v.mode : "auto";
     // The person's settings for automatic recovery and agent replacement (on unless turned off).
-    return { mode, runId, projectId, playbook, plan, agents, requestBudget, ...(v.autoRecovery === false ? { recovery: false } : {}), ...(v.replaceAgents === false ? { replaceAgents: false } : {}), ...(agentsAtOnce(v.maxAgents) ? { maxAgents: agentsAtOnce(v.maxAgents)! } : {}), ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
+    return { mode, runId, projectId, playbook, plan, agents, requestBudget, ...(earlier.length ? { earlier } : {}), ...(v.autoRecovery === false ? { recovery: false } : {}), ...(v.replaceAgents === false ? { replaceAgents: false } : {}), ...(agentsAtOnce(v.maxAgents) ? { maxAgents: agentsAtOnce(v.maxAgents)! } : {}), ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -335,7 +342,7 @@ export class TeamService {
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { ...(prepared.mode ? { mode: prepared.mode } : {}), projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}), ...(prepared.spentCalls ? { spentCalls: prepared.spentCalls } : {}), ...(prepared.budget ? { budget: prepared.budget } : {}), ...(prepared.requestBudget ? { requestBudget: prepared.requestBudget } : {}), ...(prepared.recovery === false ? { recovery: false } : {}), ...(prepared.replaceAgents === false ? { replaceAgents: false } : {}), ...(prepared.maxAgents ? { maxAgents: prepared.maxAgents } : {}) };
+    const kept: KeptRun = { ...(prepared.earlier ? { earlier: prepared.earlier } : {}), ...(prepared.mode ? { mode: prepared.mode } : {}), projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}), ...(prepared.spentCalls ? { spentCalls: prepared.spentCalls } : {}), ...(prepared.budget ? { budget: prepared.budget } : {}), ...(prepared.requestBudget ? { requestBudget: prepared.requestBudget } : {}), ...(prepared.recovery === false ? { recovery: false } : {}), ...(prepared.replaceAgents === false ? { replaceAgents: false } : {}), ...(prepared.maxAgents ? { maxAgents: prepared.maxAgents } : {}) };
     this.liveAgents.set(projectId, agents);
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
@@ -440,7 +447,7 @@ export class TeamService {
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
     return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
-      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), recovery: kept.recovery !== false, replaceAgents: kept.replaceAgents !== false, ...(kept.maxAgents ? { limits: { maxParallel: kept.maxAgents } } : {}), ...(restore ? restoredBudget(kept.budget?.maxMicros ?? restore.limits?.maxMicros, restore) : kept.budget ? { budget: kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), recovery: kept.recovery !== false, replaceAgents: kept.replaceAgents !== false, ...(kept.maxAgents ? { limits: { maxParallel: kept.maxAgents } } : {}), ...(restore ? restoredBudget(kept.budget?.maxMicros ?? restore.limits?.maxMicros, restore) : kept.budget ? { budget: kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : kept.earlier ? { earlier: kept.earlier } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -457,6 +464,14 @@ export class TeamService {
         /* an observer never affects the run */
       }
     } });
+  }
+
+  // The project's latest run kept in this session, other than this one: the one a new plan may continue. Not one that is
+  // still working, or that the person undid (its work is gone from the project).
+  private previousRun(projectId: string, runId: string): KeptRun | null {
+    const mine = [...this.kept.entries()].filter(([id, k]) => id !== runId && k.projectId === projectId && k.run);
+    const last = mine.at(-1)?.[1];
+    return last && !last.run.running && last.run.undoneAt === null ? last : null;
   }
 
   // After a restart: the run rebuilt from its checkpoint (finished tasks keep their output), with what the retry sent

@@ -113,6 +113,12 @@ export function statusSection(coordination: Coordination | undefined): string | 
       if (t.check && ["done", "unverified", "failed"].includes(t.status)) bits.push(`verification: ${cut(t.check, 160)}`);
       if (t.files?.length && (t.status === "done" || t.status === "unverified")) bits.push(`changed ${t.files.slice(0, 4).join(", ")}${t.files.length > 4 ? ` (+${t.files.length - 4})` : ""}`);
       if (t.summary && (t.status === "done" || t.status === "unverified")) bits.push(cut(t.summary, 110));
+      // An unfinished task's brief says what it had done (runner.ts builds it from the task's checkpoint): a new round
+      // builds on it. Its details (decisions, findings still to fix) are asked for like a finished task's.
+      else if (t.summary && ["blocked", "failed", "stopped"].includes(t.status)) {
+        const sofar = /(?:Done so far|Last result): (.*)$/.exec(t.summary)?.[1];
+        if (sofar) bits.push(`so far: ${cut(sofar, 140)}`);
+      }
       const more = [t.decisions?.length ? `${t.decisions.length} decisions` : "", t.findings?.length ? `${t.findings.length} findings` : "", t.unresolved?.length ? `${t.unresolved.length} open questions` : ""].filter(Boolean);
       if (more.length) bits.push(`details: ${more.join(", ")}`);
       lines.push(`- ${bits.join("; ")}`);

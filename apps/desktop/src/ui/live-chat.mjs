@@ -1051,7 +1051,18 @@ export function resolveDependencies(plan, earlierRuns = []) {
 // wrote nothing read "Files already in the project folder: none" while the API, tests and README were there (Commercial
 // padel test), so the new plan never pointed the web page at the API and its agent had to ask the person.
 export function replanMessage(run, earlier = [], held = []) {
-  const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
+  // An unfinished task's brief is what it had done (the runner builds it from the task's checkpoint): its decisions and the
+  // findings still to fix go to the new plan, so the agents that take the work over build on it instead of starting over.
+  const sofar = (t) => {
+    const b = t.brief;
+    if (!b || t.status === 'done' || t.status === 'unverified') return '';
+    const findings = t.review && !t.review.approved ? [] : (b.findings || []).slice(0, 3).map((f) => String(f.title || '').slice(0, 160));
+    return `${b.summary ? `; ${String(b.summary).slice(0, 300)}` : ''}${b.decisions?.length ? `; decisions: ${b.decisions.slice(0, 4).join('; ')}` : ''}${findings.length ? `; still to fix: ${findings.join('; ')}` : ''}`;
+  };
+  const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${sofar(t)}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
+  // The product brief the run worked toward: the new plan keeps it, so the agents that take over aim at the same product.
+  const pb = run.plan?.brief;
+  const productBrief = pb && (pb.vision || pb.quality?.length) ? [`Product brief of this work (keep it as the new plan's "brief"): ${[pb.vision, pb.quality?.length ? `quality: ${pb.quality.join('; ')}` : '', pb.notAsked?.length ? `not asked for: ${pb.notAsked.join('; ')}` : ''].filter(Boolean).join(' | ')}`] : [];
   const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))].slice(0, 60);
   // What never reached the folder is listed by itself, never as something that is there.
   const outside = new Set((held || []).map((f) => f.path.toLowerCase()));
@@ -1062,6 +1073,7 @@ export function replanMessage(run, earlier = [], held = []) {
   const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
   return [
     `The team run "${run.goal}" ${run.status !== 'done' ? 'did not finish.' : held?.length ? 'finished, but not every file is in my folder yet.' : 'finished its parts, but not everything it made is used by the product yet.'} ${run.summary || ''}`.trim(),
+    ...productBrief,
     'Tasks:', ...tasks,
     `Files already in the project folder: ${present.length ? present.join(', ') : 'none'}.`,
     ...(held?.length ? ['Not in my folder yet (a task must write each of these again, even if only to confirm it):', ...held.slice(0, 30).map((f) => `- ${f.path}: ${f.why}`)] : []),

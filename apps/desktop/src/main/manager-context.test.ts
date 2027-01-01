@@ -135,6 +135,23 @@ describe("task counts", () => {
   });
 });
 
+describe("the Manager's next round after a pause", () => {
+  it("sees what the unfinished tasks had done, from the brief the runner built from their checkpoints", () => {
+    // What runner.ts sends for a task that stopped at a usage limit (checkpoint.ts handoverBrief).
+    const brief = { taskId: "t2", summary: "Not finished (Codex reached its usage limit). Done so far: Delivered race.js (attempt 1, Bea); the app's checks passed.", decisions: ["Physics runs at a fixed 60 Hz step"], findings: [{ id: "t2.open1", title: "Collisions are ignored", detail: "Collisions are ignored", for: ["all"] }], evidence: ["race.js"], verified: [], unresolved: ["The lap counter is not wired to the HUD yet"], given: false };
+    const tasks = [{ id: "t1", title: "Menu", role: "Developer", status: "done" }, { id: "t2", title: "Race flow", role: "Developer", status: "blocked", reason: { title: "Codex reached its usage limit." }, brief }];
+    const coordination = parseCoordination(coordinationFor([{ id: "m", kind: "team", run: { id: "r", status: "paused", pause: { reason: "usage" }, tasks } }]))!;
+    const status = statusSection(coordination)!;
+    expect(status).toContain("blocked by: Codex reached its usage limit.");
+    expect(status).toContain("so far: Delivered race.js (attempt 1, Bea)");
+    expect(status).toContain("details: 1 decisions, 1 findings, 1 open questions");
+    const detail = detailFor(coordination, ["t2"])!;
+    expect(detail).toContain("Decisions: Physics runs at a fixed 60 Hz step");
+    expect(detail).toContain("Findings: t2.open1 Collisions are ignored");
+    expect(detail).toContain("Open questions: The lap counter is not wired to the HUD yet");
+  });
+});
+
 describe("task details on request", () => {
   const coordination = parseCoordination(coordinationFor(messages(true), GRAPH))!;
   it("answers from the runs' structured results, bounded, without file contents", () => {
