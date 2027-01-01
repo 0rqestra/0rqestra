@@ -156,11 +156,12 @@ describe("bench entry: the head orchestrator (benchmark part 2)", () => {
     // The app's first orchestrator rated the brief in one short request, then a chosen model planned.
     expect(claude.prompts[0]!.startsWith(LEVEL_PROMPT)).toBe(true);
     expect(offered).toContain(result.planners[0]!.model);
-    // The rating is counted with the calls; the planner and the builders ran on offered models (a reviewer may keep its
-    // tool's default, as in the app).
+    // The rating is counted with the calls; the planner and the builders ran on offered models (a reviewer, and a builder
+    // whose work is rated standard in Balanced, may keep its tool's default, as in the app: routing.ts routeModel).
     expect(result.calls[0]).toMatchObject({ kind: "orchestrator", tool: "claude", inputTokens: 100, outputTokens: 20 });
     expect(offered).toContain(result.calls[0]!.model);
-    expect(result.calls.filter((c) => c.kind === "planner" || c.kind === "worker").every((c) => c.model !== null && offered.includes(c.model))).toBe(true);
+    expect(result.calls.filter((c) => c.kind === "planner").every((c) => c.model !== null && offered.includes(c.model))).toBe(true);
+    expect(result.calls.filter((c) => c.kind === "worker").every((c) => c.model === null || offered.includes(c.model))).toBe(true);
     expect(codex.prompts).toHaveLength(0);
     // Without the app's routing, nothing rates the work first (the first benchmark's arms B and C).
     const plainClaude = new Scripted("claude", answer);

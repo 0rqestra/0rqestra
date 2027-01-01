@@ -4,8 +4,8 @@
 
 export const AI_SETTINGS_KEY = 'orqestra-ai-settings';
 export const ROUTING_MODES = [
-  { id: 'economy', name: 'Economy', text: 'Light tasks on the cheapest model that can do them. A stronger model only when a task needs it.' },
-  { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
+  { id: 'economy', name: 'Economy', text: 'Cheaper models for reviews and small tasks. The core work of an ambitious project still gets a strong model.' },
+  { id: 'balanced', name: 'Balanced', text: 'A light model only for trivial tasks such as docs. Core work gets the strength the whole project needs.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
 export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null };
