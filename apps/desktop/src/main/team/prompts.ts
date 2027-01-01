@@ -221,7 +221,7 @@ export function reviewPrompt(plan: Plan, task: PlanTask, reviewer: AgentRef, aut
   return joinPrompt(reviewPromptParts(plan, task, reviewer, author, changes, resolved, checks, authorBrief, skills, focus, earlier, checksRun));
 }
 
-export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef, author: AgentRef, changes: Change[], resolved: ResolvedHandoff, checks: string[], authorBrief?: ReturnBrief, skills: LoadedSkill[] = [], focus: string[] = ["review"], earlier: string[] = [], checksRun: { label: string; ok: boolean }[] = [], recheck = false): PromptParts {
+export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef, author: AgentRef, changes: Change[], resolved: ResolvedHandoff, checks: string[], authorBrief?: ReturnBrief, skills: LoadedSkill[] = [], focus: string[] = ["review"], earlier: string[] = [], checksRun: { label: string; ok: boolean }[] = [], recheck = false, projectFiles: string[] = []): PromptParts {
   const claims = authorBrief ? claimsText(authorBrief) : "";
   const changed = new Set(changes.map((c) => c.path.toLowerCase()));
   const inShared = new Set((resolved.shared ?? []).map((d) => d.path.toLowerCase()));
@@ -253,6 +253,8 @@ export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef
     ...(skills.length ? [skillsText(skills)] : []),
     ...(focus.includes("security-review") ? [`Your review: ${focus.includes("review") ? "the code and its security" : "security only"} (sign-in, passwords, personal data, input handling, secrets, anything run on a server).`] : []),
     `Verification results so far:\n${list([...checks, ...checksRun.map((c) => `Check ${c.label} run by the app: ${c.ok ? "passed" : "failed"}.`)])}`,
+    // The review of the whole job: a fix can only reach a file outside the delivered ones when a problem names its path.
+    ...(projectFiles.length ? [`In every problem, name the affected file by its full project path, as listed here, never by its file name alone. The project's files:\n${list(projectFiles)}`] : []),
     ...(recheck ? ["This is a re-check of a fix: you did not approve the previous version. Check that each of your earlier problems below is fixed and that the change breaks nothing else. You see only what changed since the version you reviewed."] : []),
     ...(earlier.length ? [`Earlier review findings on this task (sent to the author; check each is fixed):\n${list(earlier)}`] : []),
     `${recheck ? "What changed since the version you reviewed" : "Submitted changes (the latest version)"}:\n${changesText(changes, recheck)}`,
