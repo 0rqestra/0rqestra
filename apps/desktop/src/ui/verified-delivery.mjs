@@ -154,19 +154,52 @@ export function removedChecks(view) {
   return kept ? { version: view.version, detail: kept.detail } : null;
 }
 
+// The latest command the server turned away before it built anything (apps/cloud/src/hosting/controller.ts refuse: no
+// start command, no room, over the size limit), with its reason; null when it did not fail or the state already says why.
+const ACTION = { deploy: 'Deploy', start: 'Run', stop: 'Stop', restart: 'Restart', rollback: 'Previous version' };
+const reasonOf = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, 240);
+function refusedOf(view) {
+  const p = view?.pending;
+  if (p?.status !== 'failed' || onItsWay(view) || failureOf(view) || view.state === 'failed') return null;
+  // Nothing runs: whatever was asked did not happen. Something runs: only a refused deploy matters (the files are not on it).
+  if (view.state !== 'not_deployed' && p.action !== 'deploy') return null;
+  return { action: ACTION[p.action] ?? 'The last command', reason: reasonOf(p.message) };
+}
+
 // Where a hosted app stands, for a person. "verified" is only the running version whose own checks passed.
+// A deploy the server refused is said as refused, with its reason (detail), never as a version that runs (G12).
 export function deliveryStage(view, { repairing = false } = {}) {
   if (!view || (view.state === 'not_deployed' && !view.pending)) return null;
-  const stage = (name, label) => ({ stage: name, label });
+  const stage = (name, label, detail) => ({ stage: name, label, ...(detail ? { detail } : {}) });
   const verifying = view.verification?.state === 'running';
   if (verifying) return stage('verifying', 'Verifying');
   if (onItsWay(view)) return stage('deploying', 'Deploying');
   if (failureOf(view)) return repairing ? stage('repairing', 'Repairing') : stage('failed', 'Verification failed');
   if (view.state === 'failed') return stage('failed', 'Failed');
+  const refused = refusedOf(view);
+  if (refused) return stage('refused', `${refused.action} refused`, refused.reason);
+  // Never deployed, and the latest command did not fail: nothing runs, so there is no stage to show.
+  if (view.state === 'not_deployed') return null;
   if (view.state === 'stopped') return stage('stopped', 'Stopped');
   const checked = view.verification && view.verification.attempt === view.version ? view.verification.state : null;
   if (checked === 'passed') return stage('verified', 'Verified');
   if (checked === 'waiting') return stage('waiting', 'Waiting for a check');
   if (checked === 'failed') return stage('failed', 'Verification failed');
   return stage('unchecked', 'Running, not verified');
+}
+
+// What a run card may say about the project's published app (calm-run.mjs runEndMessage), from the hosted apps' views:
+// { deploy: 'refused' | 'failed', reason } when the latest deploy of one of them was turned away or failed, true when a
+// version of one really was deployed, false when none ever was. A project set to host in the cloud that has not deployed
+// is not published, so its card does not promise a check of the published app (G12).
+export function publishedOf(views) {
+  const list = (Array.isArray(views) ? views : []).filter((v) => v && typeof v === 'object');
+  for (const v of list) {
+    const refused = refusedOf(v);
+    if (refused && refused.action === 'Deploy') return { deploy: 'refused', reason: refused.reason };
+    const failure = failureOf(v);
+    if (failure || v.state === 'failed') return { deploy: 'failed', reason: reasonOf(failure?.summary ?? v.lastError) };
+  }
+  // A first deploy on its way counts: its check of these files is coming.
+  return list.some((v) => (v.state && v.state !== 'not_deployed') || onItsWay(v));
 }

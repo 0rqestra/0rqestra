@@ -1,6 +1,6 @@
 // What a hosted app's state means, and when a failed version goes back to the Manager.
 import { describe, expect, it } from 'vitest';
-import { MAX_REPAIRS, checksOf, deletedFile, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan, repairStalled } from './verified-delivery.mjs';
+import { MAX_REPAIRS, checksOf, deletedFile, deliveryStage, failureOf, publishedOf, removedChecks, repairLine, repairMessage, repairPlan, repairStalled } from './verified-delivery.mjs';
 
 const check = (id, status, detail = '', required = true) => ({ id, title: `Title of ${id}`, required, status, detail });
 const running = (over = {}) => ({ state: 'running', version: 1, versions: [1], lastError: null, log: ['ok'], pending: null, verification: null, failure: null, workspaceVersion: 3, ...over });
@@ -94,6 +94,34 @@ describe('what a person is told', () => {
     expect(deliveryStage(failedChecks, { repairing: true })).toMatchObject({ stage: 'repairing' });
     expect(deliveryStage({ state: 'not_deployed', pending: null })).toBeNull();
     expect(deliveryStage(null)).toBeNull();
+  });  it('says a refused deploy as refused, with the reason, never as running (G12)', () => {
+    const why = 'Nothing here says how to run it. Set the start command first.';
+    const refused = { state: 'not_deployed', version: null, pending: { action: 'deploy', status: 'failed', message: why }, verification: null, failure: null };
+    expect(deliveryStage(refused)).toEqual({ stage: 'refused', label: 'Deploy refused', detail: why });
+    // A new deploy refused while an older version runs: the new files are not on it.
+    expect(deliveryStage(running({ pending: { action: 'deploy', status: 'failed', message: 'Only 3 projects can run at once. Stop one first.' } }))).toMatchObject({ stage: 'refused', label: 'Deploy refused' });
+    expect(deliveryStage({ ...refused, pending: { action: 'start', status: 'failed', message: 'There is nothing to start. Deploy first.' } })).toMatchObject({ stage: 'refused', label: 'Run refused' });
+    // A stop that failed while it runs is not a refused deploy.
+    expect(deliveryStage(running({ pending: { action: 'stop', status: 'failed', message: 'x' } }))).toMatchObject({ stage: 'unchecked' });
+    // Never deployed and nothing failed: nothing runs, so no stage.
+    expect(deliveryStage({ ...refused, pending: { action: 'deploy', status: 'done', message: null } })).toBeNull();
+    // A retry on its way is deploying again.
+    expect(deliveryStage({ ...refused, pending: { action: 'deploy', status: 'queued', message: null } })).toMatchObject({ stage: 'deploying' });
+  });
+});
+
+describe('what a run card may say about the published app', () => {
+  it('is published only after a real deploy, and says a refused or failed one', () => {
+    const none = { state: 'not_deployed', pending: null };
+    expect(publishedOf([])).toBe(false);
+    expect(publishedOf([none, null])).toBe(false);
+    expect(publishedOf([none, running()])).toBe(true);
+    expect(publishedOf([{ ...none, pending: { action: 'deploy', status: 'queued', message: null } }])).toBe(true);
+    expect(publishedOf([{ ...none, pending: { action: 'deploy', status: 'failed', message: '  Set the start command first. ' } }])).toEqual({ deploy: 'refused', reason: 'Set the start command first.' });
+    expect(publishedOf([failedChecks])).toMatchObject({ deploy: 'failed' });
+    expect(publishedOf([{ ...running(), state: 'failed', lastError: 'Build failed: npm exited 1' }])).toEqual({ deploy: 'failed', reason: 'Build failed: npm exited 1' });
+    // A refused Run of something never deployed is not a deploy of these files, and nothing is published.
+    expect(publishedOf([{ ...none, pending: { action: 'start', status: 'failed', message: 'There is nothing to start. Deploy first.' } }])).toBe(false);
   });
 });
 
