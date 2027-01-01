@@ -17,6 +17,7 @@ import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate, LibraryView } from "../access/access-service";
 import type { Attachment as Picture } from "../attachments";
+import type { BestOfState } from "./best-of";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, TASK_EFFORTS, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
@@ -164,6 +165,8 @@ export type TeamEvent =
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
   // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
   | { type: "paused"; paused: boolean }
+  // Max quality (best-of.ts): the two builds, the judging and the verdict, for the run card and the run report.
+  | { type: "best-of"; state: BestOfState }
   // The request planning budget (request-budget.ts): a checkpoint passed, or another segment opened.
   | ({ type: "budget"; checkpoint?: number; extended?: boolean; estimate?: number } & BudgetSnapshot)
   // paused: resources ran out (never an implementation failure); the run is resumable.

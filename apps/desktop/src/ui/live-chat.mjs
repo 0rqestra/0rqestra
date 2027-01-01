@@ -752,6 +752,12 @@ export function testsOf(result) {
   return { running: false, state: TEST_STATES.has(result?.state) ? result.state : 'not_run', note: String(result?.note || '').slice(0, 400), suites };
 }
 
+// Max quality as the run keeps it: plain numbers and short texts only.
+export function bestOfOf(s) {
+  const text = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const candidates = (Array.isArray(s.candidates) ? s.candidates : []).slice(0, 2).map((c) => ({ label: c?.label === 'B' ? 'B' : 'A', name: text(c?.name, 80), status: text(c?.status, 20), score: Number.isFinite(c?.score) ? c.score : null, calls: Number(c?.calls) || 0, tasksDone: Number(c?.tasksDone) || 0, tasks: Number(c?.tasks) || 0 }));
+  return { phase: text(s.phase, 20), line: text(s.line, 300), winner: s.winner === 'A' || s.winner === 'B' ? s.winner : null, candidates, improvements: (Array.isArray(s.improvements) ? s.improvements : []).slice(0, 5).map((i) => text(i, 300)), notes: (Array.isArray(s.notes) ? s.notes : []).slice(0, 6).map((n) => text(n, 300)) };
+}
 const SLOW_ACTIVITY = new Set(['waiting', 'thinking', 'tool', 'writing']);
 function applyTeamEventCore(run, event) {
   const patch = (taskId, fn) => ({ ...run, tasks: run.tasks.map((t) => (t.id === taskId ? fn(t) : t)) });
@@ -769,6 +775,8 @@ function applyTeamEventCore(run, event) {
     }
     // Why the run has one builder or a team (team-mode.ts): the run card says it, so one builder doing the parts in
     // order does not look like a stuck team.
+    // Max quality (main/team/best-of.ts): the two builds, their scores and which was kept, for the card and the report.
+    case 'best-of': return event.state && typeof event.state === 'object' ? { ...run, bestOf: bestOfOf(event.state) } : run;
     case 'mode': return { ...run, mode: { mode: event.mode === 'solo' ? 'solo' : 'team', why: String(event.why || '').slice(0, 200) } };
     case 'task': {
       const next = patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));

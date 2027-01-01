@@ -102,7 +102,7 @@ export const noTeamText = (customer = false, codexOnly = false) => customer
     ? 'Codex only is on, and Codex cannot work on this computer right now. Turn Codex only off, or check Codex under AI accounts.'
     : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null, scope = [], onScopeReplan = null }) {
+export function PlanCard({ preview, codexOnly, onCodexOnly, maxQuality = false, onMaxQuality = null, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null, scope = [], onScopeReplan = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
@@ -117,6 +117,15 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       .catch(e => { if (active) setRouting([{problem: errorText(e)}]); });
     return () => { active = false; };
   }, [key, startedRunId, busy, noTeam]);
+  // Max quality (main/team/best-of.ts): offered only when the team can build twice on two AIs with tools; otherwise the
+  // switch is off with the plain reason.
+  const [quality, setQuality] = useState(null);
+  useEffect(() => {
+    if (startedRunId || noTeam || !onMaxQuality || !window.orqestra?.team?.maxQuality) return;
+    let active = true;
+    window.orqestra.team.maxQuality(preview).then((r) => { if (active) setQuality(r); }).catch(() => { if (active) setQuality(null); });
+    return () => { active = false; };
+  }, [key, startedRunId, noTeam, Boolean(onMaxQuality)]);
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
@@ -146,6 +155,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {startedRunId && <Queued queued={queued}/>}
       {!startedRunId && scope?.length > 0 && <NotAsked groups={scope} onReplan={onScopeReplan}/>}
       {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
+      {!startedRunId && quality && (maxQuality || details) && <p className="plan-coord-advice" role="status">{quality.available && !quality.reason ? (maxQuality ? `Max quality: ${quality.builds.join(' and ')} build it separately and a judge keeps the better one. ${quality.estimate}` : quality.estimate) : quality.reason}</p>}
       {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
       {!startedRunId && refusedNote(refused) && <div className="plan-coord plan-coord-warn" role="status"><strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p></div>}
@@ -153,6 +163,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
+        {!startedRunId && onMaxQuality && quality && <label className="plan-auto" title={quality.available ? 'Two AIs build it separately and the better result is kept (about twice the usage)' : quality.reason || ''}><input type="checkbox" disabled={!quality.available} checked={Boolean(maxQuality && quality.available)} onChange={(e) => onMaxQuality(e.target.checked)}/> Max quality</label>}
         {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
         {!startedRunId && !noTeam && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || noTeam || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' || scope?.length > 0 ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
@@ -459,6 +470,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       </ul>
       {added && <p className="team-integration" role="status">{added}</p>}
       {run.summary && <p className="team-summary">{run.summary}</p>}
+      {run.bestOf?.line && <p className="team-integration" role="status"><strong>Max quality:</strong> {run.bestOf.line}{!running && run.bestOf.notes.length > 0 && <small className="team-problems"> {run.bestOf.notes.join(' · ')}</small>}</p>}
       {!running && <IntegrationLine integration={run.integration} />}
       {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}
       {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}

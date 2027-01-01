@@ -67,7 +67,7 @@ import {insertAtCursor} from './voice-input.mjs';
 import {arrangeTree} from './tree-layout.mjs';
 import {aiProducts,AI_BOX_HEIGHT,aiActivity,aiLayout,hasAIView,tiedToOwnAI} from './tree-ai.mjs';
 import {AddAIPage,AILogo} from './AddAI.jsx';
-import {modelsOffWith,forTeam,readAISettings,saveAISettings,requestBudgetOf, orchestrationOf} from './ai-settings.mjs';
+import {modelsOffWith,forTeam,readAISettings,saveAISettings,requestBudgetOf, orchestrationOf, agentToolsOn} from './ai-settings.mjs';
 import {colorFor} from './ai-logos.mjs';
 import {flavorOf,isCustomerApp,connectFirst,agentBillingNote,notReady,AI_STARTING} from './flavor-ui.mjs';
 import {mergeStatuses} from './add-ai-ui.mjs';
@@ -1310,11 +1310,13 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       onAccounts:()=>setPage('accounts'),
       // The customer app offers no Codex (providers/customer.ts), so it has no "Codex only" and shows a shorter route.
       // "Codex only" is offered where Codex can work, and stays to be turned off if it went away while it was on.
+      // Max quality (main/team/best-of.ts): per plan, like Codex only; the card asks main whether the team can build twice.
+      maxQuality:Boolean(msg.maxQuality),onMaxQuality:on=>patchMessage(project.id,msg.id,m=>({...m,maxQuality:on})),
       ...(flavor.commercial?{customer:true}:codexOnly||readyProviders(forTeam(chatProviders,aiSettings)).some(s=>s.provider==="codex")?{onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on}))}:{}),
       plannedBy:[msg.planning?.plannerName || 'Manager', msg.planning?.tool || msg.providerName || msg.provider].filter(Boolean).join(' · '),
       refused:msg.startRefused||null,
       preview:{projectId:project.id,runId:planRunId(msg.id),plan:shaped.plan,codexOnly,modelsOff:modelsOffFor(project.id),mode:aiSettings.teamSize||"auto",
-        agents,panelTools:readyProviders(tools).map(s=>s.provider)}
+        agents,panelTools:readyProviders(tools).map(s=>s.provider),requestBudget:requestBudgetOf(aiSettings),...(agentToolsOn(aiSettings,flavor.commercial)?{agentTools:true}:{}),toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}
     };
   }
   // The plan's work in the cloud: queued in the account's database and followed from there, so it goes on with
@@ -1357,7 +1359,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const shaped=teamForPlan(graph,plan,forTeam(chatProviders,aiSettings).filter(s=>!codexOnlyOf(source)||s.provider==="codex"));const runGraph={...shaped.graph,nodes:shaped.graph.nodes.map(n=>shaped.added.includes(n.id)?withAgentKey(n,projectId):n)};const runPlan=shaped.plan;
     if(shaped.added.length||shaped.removed.length){const at=arrangeTree(runGraph);const placed={...runGraph,nodes:runGraph.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)};saveProfileEdits(graph,placed);const change=teamChangeText(graph,placed,runPlan);const info=change?{id:id(),kind:'teamInfo',infoType:'team',text:change}:null;setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const at=p.messages.findIndex(m=>m.id===messageId);const messages=info&&at>=0?[...p.messages.slice(0,at),info,...p.messages.slice(at)]:p.messages;return {...p,graph:placed,teamBuilt:true,messages};}));setFitKey(k=>k+1);}
     const staffed=moveStranded(runGraph,chatProviders,modelsOffFor(projectId));if(staffed.moved.length)setToast(movedText(staffed.moved,chatProviders));
-    team.start({codexOnly:codexOnlyOf(source),runId,projectId,plan:about(projectId)?{...runPlan,rules:[...(runPlan.rules||[]),about(projectId)]}:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(staffed.graph,chatProviders),modelsOff:modelsOffFor(projectId),request:planRequest(project.messages,assistantId),requestBudget:requestBudgetOf(aiSettings),...orchestrationOf(aiSettings,flavor.commercial),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{const refused=startRefusal(result);if(!refused)return;notStarted(refused.summary,refused.needsPerson);if(!refused.needsPerson&&linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.start({codexOnly:codexOnlyOf(source),runId,projectId,plan:about(projectId)?{...runPlan,rules:[...(runPlan.rules||[]),about(projectId)]}:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(staffed.graph,chatProviders),modelsOff:modelsOffFor(projectId),request:planRequest(project.messages,assistantId),requestBudget:requestBudgetOf(aiSettings),...orchestrationOf(aiSettings,flavor.commercial),...(source?.maxQuality?{maxQuality:true}:{}),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{const refused=startRefusal(result);if(!refused)return;notStarted(refused.summary,refused.needsPerson);if(!refused.needsPerson&&linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   const runningTeam=[...project.messages].reverse().find(m=>m.kind==='team'&&m.run?.status==='running');
   // What still runs in this chat (chats.mjs chatWork): the Stop button in the message box stops all of it, as in other AI

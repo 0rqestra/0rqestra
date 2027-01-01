@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     metered: (value?: boolean) => ipcRenderer.invoke("team:metered", value),
     suggestions: (payload: unknown) => ipcRenderer.invoke("team:suggestions", payload),
     preview: (payload: unknown) => ipcRenderer.invoke("team:preview", payload),
+    maxQuality: (payload: unknown) => ipcRenderer.invoke("team:max-quality", payload),
     start: (payload: unknown) => ipcRenderer.invoke("team:start", payload),
     direct: (payload: unknown) => ipcRenderer.invoke("team:direct", payload),
     quickFix: (payload: unknown) => ipcRenderer.invoke("team:quick-fix", payload),

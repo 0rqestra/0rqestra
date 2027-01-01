@@ -207,6 +207,7 @@ export function buildRunReport({ run, messages = [], nameOf = null, details = nu
     planning: { by: run.planning?.by ?? null, name: run.planning?.name ?? context.plannedBy, tool: run.planning?.tool ?? null, model: run.planning?.model ?? null, effort: run.planning?.effort ?? null, elapsedMs: num(run.planning?.elapsedMs), usage: run.planning?.usage ?? null, request: context.planRequest ?? null },
     plan: planOf(context.plan) ?? { goal: str(run.goal), products: list(run.products), tasks: list(run.tasks).map((t) => ({ id: t.id, title: t.title, role: t.role, dependsOn: list(t.dependsOn), deliverables: list(t.deliverables), product: t.product ?? null })), fromRun: true },
     mode: run.mode ?? null,
+    bestOf: run.bestOf ?? null,
     tasks: list(run.tasks).map((t) => taskOf(t, nameOf)),
     calls,
     checks: checksOf(run),
