@@ -58,7 +58,7 @@ export function ShareDialog({ project, area, withNote, onClose, onRunning, notif
                 <small>{gate.help}</small>
               </div>
             )}
-            {sum?.files.length > 0 && <ul className="share-files" aria-label="Files to share">{sum.files.slice(0, 50).map((f) => <li key={f}>{f}</li>)}</ul>}
+            {sum?.files.length > 0 && <ul className="share-files" aria-label="Files to share">{sum.files.slice(0, 50).map((f) => <li key={f}>{f}</li>)}{sum.files.length > 50 && <li>and {sum.files.length - 50} more</li>}</ul>}
             {sum && (sum.held.length > 0 || sum.tooLarge.length > 0 || sum.clashes.length > 0) && (
               <div className="share-held" aria-label="Not shared">
                 <strong>Not shared</strong>

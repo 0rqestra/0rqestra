@@ -26,6 +26,7 @@ import net from "node:net";
 import { isGitName } from "../../../desktop/src/main/workspace/sync-policy";
 import { safeRel, writeInside } from "../production";
 import { HostingError } from "./controller";
+import { isSecretName } from "./source";
 import type { HostingRequest, HostingSource } from "./service";
 
 export interface WorkspaceTicket {
@@ -65,7 +66,6 @@ export interface WorkspaceSourceOptions {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const NOT_COPIED = new Set(["node_modules", ".git", ".orqestra", ".orqestra-sync"]);
-const SECRET = [/^\.env$/, /^\.env\.(?!(example|sample|template|dist)$).+$/, /\.(pem|key|p12|pfx|ppk|jks|keystore|tfstate)$/, /^id_(rsa|dsa|ecdsa|ed25519)(?!.*\.pub$)/, /^(\.npmrc|\.netrc|\.git-credentials|credentials\.json)$/];
 
 // An address the worker must never fetch from: this machine, private and link-local ranges (the provider's metadata address among them).
 export function isPrivateAddress(address: string): boolean {
@@ -201,7 +201,7 @@ export class WorkspaceHostingSource implements HostingSource {
       if (!safeRel(rel) || !SHA.test(sha) || size < 0 || seen.has(rel)) throw new HostingError("The workspace gave an unreadable file list.");
       seen.add(rel);
       const parts = rel.split("/");
-      if (parts.some((part) => NOT_COPIED.has(part) || isGitName(part)) || SECRET.some((r) => r.test(parts[parts.length - 1] ?? ""))) continue;
+      if (parts.some((part) => NOT_COPIED.has(part) || isGitName(part)) || isSecretName(parts[parts.length - 1] ?? "")) continue;
       wanted.push({ rel, sha256: sha, size });
     }
     if (wanted.length === 0) throw new HostingError("The project has no saved files yet. When the agents are done, choose Review changes on their run and Apply selected changes, and deploy again.");

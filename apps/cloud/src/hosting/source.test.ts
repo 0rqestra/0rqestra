@@ -50,6 +50,48 @@ describe("where a deploy gets its files", () => {
     await expect(new StorageHostingSource(store({})).pull(OWNER, "padel", tmp)).rejects.toBeInstanceOf(HostingError);
   });
 
+  it("never leaves out a listed file it cannot read", async () => {
+    const s = store({ [`${OWNER}/padel/a.txt`]: "a", [`${OWNER}/padel/data.json`]: "{}" });
+    const get = s.get.bind(s);
+    s.get = (key) => (key.endsWith("data.json") ? Promise.resolve(null) : get(key));
+    await expect(new StorageHostingSource(s).pull(OWNER, "padel", tmp)).rejects.toThrow(/data\.json could not be read/);
+    await expect(new StorageHostingSource(s).pull(OWNER, "padel", tmp)).rejects.toBeInstanceOf(HostingError);
+  });
+
+  it("starts over when a listed file was removed before it was read, and keeps nothing of the old list", async () => {
+    const files: Record<string, string> = { [`${OWNER}/padel/a.txt`]: "a", [`${OWNER}/padel/src/old.js`]: "old" };
+    const s = store(files);
+    const get = s.get.bind(s);
+    // Renamed while the deploy copies.
+    s.get = (key) => {
+      if (key.endsWith("old.js")) {
+        delete files[key];
+        files[`${OWNER}/padel/src/new.js`] = "new";
+      }
+      return get(key);
+    };
+    await new StorageHostingSource(s).pull(OWNER, "padel", tmp);
+    expect(fs.readdirSync(path.join(tmp, "src"))).toEqual(["new.js"]);
+    expect(fs.readFileSync(path.join(tmp, "a.txt"), "utf8")).toBe("a");
+  });
+
+  it("never copies a file that holds passwords or keys, and keeps example env files", async () => {
+    const names = [".env", ".env.local", "api/.env", "server.pem", "x.key", ".npmrc", ".netrc", "credentials.json", "id_rsa", ".env.example", "id_rsa.pub", "a.js"];
+    const s = store(Object.fromEntries(names.map((n) => [`${OWNER}/padel/${n}`, "x"])));
+    await new StorageHostingSource(s).pull(OWNER, "padel", tmp);
+    expect(fs.readdirSync(tmp).sort()).toEqual([".env.example", "a.js", "id_rsa.pub"]);
+    expect(s.got.sort()).toEqual([".env.example", "a.js", "id_rsa.pub"].map((n) => `${OWNER}/padel/${n}`));
+  });
+
+  it("fails, and does not deploy an empty project, when the files can no longer be listed halfway", async () => {
+    let lost = false;
+    const s: StorageLike = {
+      list: () => Promise.resolve(lost ? [] : [`${OWNER}/padel/a.js`]),
+      get: () => ((lost = true), Promise.resolve(null)),
+    };
+    await expect(new StorageHostingSource(s).pull(OWNER, "padel", tmp)).rejects.toThrow(/could no longer be listed/);
+  });
+
   it("refuses names that are not an owner and a project", async () => {
     for (const [o, p] of [["x", "padel"], [OWNER, "../x"], [OWNER, ""], [`${OWNER}/..`, "p"]] as const) await expect(new StorageHostingSource(store({})).pull(o, p, tmp)).rejects.toThrow(/cannot be hosted/);
   });

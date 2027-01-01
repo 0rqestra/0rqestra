@@ -52,6 +52,26 @@ const inTarget = () => fs.readdirSync(target).sort();
 const history = { "history.js": "exports.list = () => [];\n" };
 const server = { "server.js": "const { list } = require('./history');\nlist();\n" };
 
+describe("a package.json and the file it starts", () => {
+  const pkg = { "package.json": JSON.stringify({ scripts: { start: "node server.js" } }) };
+
+  it("is not delivered by itself while that file is held for review", async () => {
+    setup();
+    run("r1", "done", [{ id: "t1", files: server, approved: false }, { id: "t2", files: pkg }]);
+    const review = await service.reviewRun("p", "r1");
+    const out = await service.applyRun("p", "r1", review.previewId, ["package.json"]);
+    expect(out.missing).toMatchObject([{ path: "server.js", neededBy: ["package.json"], state: "waiting" }]);
+    expect(inTarget()).toEqual([]);
+  });
+
+  it("does not ask for a build output that nobody delivered", async () => {
+    setup();
+    write(workspace, { "dist/server.js": "" });
+    run("r1", "done", [{ id: "t1", files: { "package.json": JSON.stringify({ main: "dist/server.js", scripts: { build: "tsc", start: "node dist/server.js" } }) } }]);
+    expect((await apply("r1", ["package.json"])).applied).toEqual(["package.json"]);
+  });
+});
+
 describe("a run's files that need others", () => {
   it("names a file an earlier run left waiting, writes nothing, and applies when that is accepted", async () => {
     setup();
@@ -140,5 +160,131 @@ describe("delivery into 0rqestra's own copy", () => {
     run("r1", "done", [{ id: "t1", files: history }, { id: "t2", files: { ...server, "gen.js": "require('./generated');\n" } }]);
     await service.deliveries();
     expect(inTarget()).toEqual(["gen.js", "history.js", "server.js"]);
+  });
+});
+
+// The game that could not be deployed: the server imports lobby, lobby imports match, and match never passed review.
+describe("files held back from 0rqestra's own copy", () => {
+  const lobby = { "lobby.js": "require('./match');\n" };
+  const index = { "index.js": "require('./lobby');\n" };
+  const match = { "match.js": "exports.m = 1;\n" };
+  const chain = async () => {
+    setup(true);
+    run("r1", "failed", [{ id: "t3", files: match, status: "failed", approved: false }, { id: "t4", files: lobby }]);
+    run("r2", "done", [{ id: "t1", files: index }]);
+    await service.deliveries();
+    expect(inTarget()).toEqual([]);
+  };
+  const fix = async () => {
+    run("r3", "done", [{ id: "t1", files: { "match.js": "exports.m = 2;\n" } }]);
+    await service.deliveries();
+  };
+
+  it("are named with why", async () => {
+    await chain();
+    expect(service.pendingByRun("p").r1!.held).toEqual(expect.arrayContaining([
+      { path: "lobby.js", why: "It needs match.js, which is not in the project.", needsTeam: true },
+      { path: "match.js", why: expect.stringContaining("Its task did not pass"), needsTeam: true },
+    ]));
+    expect(service.pendingByRun("p").r2).toMatchObject({ project: true, held: [{ path: "index.js", why: "It needs lobby.js, which is not in the project." }] });
+  });
+
+  it("follow once a later run brings what they need", async () => {
+    await chain();
+    await fix();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+    expect(service.pendingByRun("p").r2!.held).toBeUndefined();
+  });
+
+  it("never include one that no reviewer approved, or that was stopped", async () => {
+    setup(true);
+    run("r1", "done", [{ id: "t0", files: match, status: "failed", approved: false }, { id: "t1", files: lobby, status: "unverified", approved: false }]);
+    run("r2", "stopped", [{ id: "t1", files: index }]);
+    await service.deliveries();
+    await fix();
+    expect(inTarget()).toEqual(["match.js"]);
+    expect(service.pendingByRun("p").r1!.held).toMatchObject([{ path: "lobby.js", why: "No reviewer approved it." }]);
+  });
+
+  it("never overwrite a newer file, and never carry content other than the approved", async () => {
+    await chain();
+    write(target, { "lobby.js": "// newer\n" });
+    write(workspace, { "index.js": "require('./lobby'); // changed since the review\n" });
+    await fix();
+    expect(inTarget()).toEqual(["lobby.js", "match.js"]);
+    expect(fs.readFileSync(path.join(target, "lobby.js"), "utf8")).toBe("// newer\n");
+  });
+
+  it("are tried again when the person asks, without touching the team's files", async () => {
+    await chain();
+    await service.finishRun("p", "r2");
+    expect(inTarget()).toEqual([]);
+    expect(fs.readFileSync(path.join(workspace, "index.js"), "utf8")).toBe(index["index.js"]);
+  });
+
+  const unreviewed = async () => {
+    setup(true);
+    run("r1", "done", [{ id: "t0", files: match, status: "failed", approved: false }, { id: "t1", files: lobby, status: "unverified", approved: false }]);
+    await service.deliveries();
+    await fix();
+  };
+
+  it("are not published by Finish when no reviewer approved them", async () => {
+    await unreviewed();
+    await service.finishRun("p", "r1");
+    expect(inTarget()).toEqual(["match.js"]);
+  });
+
+  it("are not published by the same run finishing again when no reviewer approved them", async () => {
+    await unreviewed();
+    service.runEvent("p", "r1", { type: "run-finished", status: "done" });
+    await service.deliveries();
+    expect(inTarget()).toEqual(["match.js"]);
+  });
+
+  it("still follow when their finished run is only rebuilt to be shown", async () => {
+    await chain();
+    service.runStarting("p", "r1"); // after a restart: no events follow
+    await fix();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+  });
+
+  it("wait while their run is at work again", async () => {
+    await chain();
+    service.runEvent("p", "r1", { type: "task", taskId: "t3", status: "working" });
+    await fix();
+    expect(inTarget()).toEqual(["match.js"]);
+    service.runEvent("p", "r1", { type: "run-finished", status: "done" });
+    await service.deliveries();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+  });
+});
+
+describe("a local project whose files were moved to 0rqestra Cloud", () => {
+  const files = { "server.js": "require('./lobby');\n", "lobby.js": "exports.l = 1;\n", "extra.js": "exports.e = 1;\n" };
+  // No folder while local: the team's files stay in its workspace. The move copies some of them into the cloud copy.
+  async function moved(copied: Record<string, string>) {
+    let cloud = false;
+    store = new AccessStore(path.join(dir, "data"), () => (cloud ? target : null));
+    service = new AccessService(store, () => workspace, () => {}, () => null, { branchOf: async () => null });
+    run("r1", "done", [{ id: "t1", files }]);
+    await service.deliveries();
+    write(target, copied);
+    const id = store.addFolder("p", target).folders[0]!.id;
+    store.setFolderWrite("p", id, true);
+    cloud = true;
+  }
+
+  it("says nothing about files the project already holds, also after they change there", async () => {
+    await moved(files);
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
+    write(target, { "server.js": "// a teammate's later version\n" });
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
+  });
+
+  it("still names a file that is missing there or differs, and writes nothing", async () => {
+    await moved({ "server.js": files["server.js"], "lobby.js": "// other\n" });
+    expect(service.pendingByRun("p").r1!.held!.map((h) => h.path).sort()).toEqual(["extra.js", "lobby.js"]);
+    expect(inTarget()).toEqual(["lobby.js", "server.js"]);
   });
 });

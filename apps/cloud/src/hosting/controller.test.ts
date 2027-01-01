@@ -97,6 +97,64 @@ describe("the Hosting Controller", () => {
 
   const crash = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js\n    at finalizeResolution (node:internal/modules/esm/resolve:275:11)";
 
+  it("says only known causes when a deploy breaks, never a path on the server or an error's own text", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const errors: [Error, string][] = [
+      [Object.assign(new Error(`ENOSPC: no space left on device, copyfile '${tmp}/a'`), { code: "ENOSPC" }), "The deploy failed: the hosting server's disk is full."],
+      [Object.assign(new Error(`EACCES: permission denied, open '${tmp}/b'`), { code: "EACCES" }), "The deploy failed: the hosting server could not write or read its files (EACCES)."],
+      [new Error(`bad mount ${tmp} token=supersecretvalue`), "Something went wrong on the hosting worker while deploying. Try again."],
+    ];
+    const logged: unknown[] = [];
+    for (const [error, told] of errors) {
+      const s = await make({ builder: () => Promise.reject(error), onError: (_w, e) => logged.push(e) }).deploy("padel", src, nodePlan);
+      expect(s).toMatchObject({ state: "failed", lastError: told });
+      expect(JSON.stringify([s, events])).not.toMatch(/supersecretvalue|orq-hosting-/);
+    }
+    // The worker's own log keeps the whole error.
+    expect(logged).toEqual(errors.map(([e]) => e));
+  });
+
+  it("keeps the cause of a start that docker refused, without the server's paths or secrets, and logs it whole on the worker", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const host = "/var/lib/orqestra/hosting/padel/v1";
+    const raw = `invalid mount config for type "bind": bind source path does not exist: ${host} (src=${host}:/app:ro, token=supersecretvalue)`;
+    const told = 'invalid mount config for type "bind": bind source path does not exist: <path> (src=<path>:/app:ro, token=***';
+    for (const broken of ["run", "network", "throws"]) {
+      let failing = true;
+      const logged: string[] = [];
+      const wrapped: Docker = {
+        ...docker,
+        run: (args, opts) => {
+          const hit = args[0] === "run" && !args.includes("--rm");
+          if (failing && broken === "run" && hit) return res(1, "", raw);
+          if (failing && broken === "network" && args[0] === "network") return res(1, "", raw);
+          if (failing && broken === "throws" && hit) return Promise.reject(new Error(raw));
+          return docker.run(args, opts);
+        },
+      };
+      const c = make({ docker: wrapped, root: path.join(tmp, broken), onError: (_w, e) => logged.push((e as Error).message) });
+      nets.clear();
+      failing = broken === "throws" ? false : true;
+      let s = await c.deploy("padel", src, nodePlan);
+      if (broken === "throws") {
+        // A start of a kept version takes the same road.
+        await c.stop("padel");
+        failing = true;
+        s = await c.start("padel");
+      }
+      expect(s.lastError, broken).toContain(told);
+      expect(JSON.stringify([s, events]), broken).not.toMatch(/supersecretvalue|var\/lib/);
+      expect(logged.join(), broken).toContain(host);
+    }
+  });
+
+  it("says that the folder to serve has too many files", async () => {
+    const src = project("many", { "dist/index.html": "<h1>" });
+    for (let i = 0; i < 20_001; i++) fs.writeFileSync(path.join(src, "dist", `${i}.txt`), "");
+    const s = await make().deploy("many", src, detectHosting({ packageJson: null, files: ["dist/index.html"], manual: { dir: "dist" } }));
+    expect(s.lastError).toBe("The folder to serve has too many files or could not be read.");
+  }, 60_000);
+
   it("reads a container's log before removing it, and reports the cause before the closed port", async () => {
     const src = project("padel", { "package.json": "{}", "server.js": "x" });
     script.healthy = false;
@@ -273,6 +331,86 @@ describe("the Hosting Controller", () => {
       expect(s.lastError).toBe("Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500");
     });
 
+    it("keeps the warning when a version that failed its checks is restarted, rolled back to or started again", async () => {
+      let next = own("failed");
+      const c = make({ check: () => Promise.resolve(next), restart: { maxRestarts: 3, windowMs: 60_000, baseDelayMs: 0, maxDelayMs: 0 } });
+      const first = await c.deploy("padel", src(), nodePlan);
+      const warned = { state: "running", current: { version: 1 }, lastError: first.lastError, failure: { kind: "checks", attempt: 1, summary: first.failure!.summary } };
+      // Failed as deployed: the team may repair it. Run again by a person: only the person asks for that.
+      expect(first.failure).not.toHaveProperty("byHand");
+      expect(await c.restart("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      await c.stop("padel");
+      expect(await c.start("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      // Started again by itself after a crash.
+      script.running = "false 1";
+      await c.tick();
+      script.running = "true 0";
+      await c.tick();
+      expect(c.status("padel")).toMatchObject(warned);
+      // The warning goes with a version that passed, and comes back with the one that did not.
+      next = own("passed");
+      expect(await c.deploy("padel", src(), nodePlan)).toMatchObject({ current: { version: 2 }, lastError: null });
+      expect(await c.restart("padel")).toMatchObject({ lastError: null });
+      const after = make();
+      expect(after.restore(JSON.parse(JSON.stringify(c.snapshot())))).toBe(1);
+      expect(await after.rollback("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      const again = make();
+      again.restore(JSON.parse(JSON.stringify(after.snapshot())));
+      expect(again.status("padel").failure).toMatchObject({ byHand: true });
+    });
+
+    it("never says that a paused or stopped version is running, and still says which version it is", async () => {
+      let at = 1_000;
+      const c = make({ check: () => Promise.resolve(own("failed")), idleStopMs: 60_000, now: () => at });
+      await c.deploy("padel", src(), nodePlan);
+      at += 61_000;
+      await c.tick();
+      const why = "Version 1 failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500";
+      expect(c.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: why, paused: { version: 1, kind: "container" } });
+      await c.wake("padel");
+      expect(c.status("padel")).toMatchObject({ lastError: "Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500" });
+      expect(c.status("padel")).not.toHaveProperty("paused");
+      await c.stop("padel");
+      expect(c.status("padel").lastError).toBe(why);
+    });
+
+    it("keeps what the checks of a version found when it is rolled back to, also after a restart of the worker", async () => {
+      const c = make({ check: () => Promise.resolve(own("failed")) });
+      const first = await c.deploy("padel", src(), nodePlan);
+      await make({ check: () => Promise.resolve(own("passed")) }).deploy("other", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(c.snapshot())) as unknown;
+      const after = make({ check: () => Promise.resolve(own("passed")) });
+      after.restore(saved);
+      await after.deploy("padel", src(), nodePlan);
+      const back = await after.rollback("padel");
+      expect(back.verification).toMatchObject({ attempt: 1, state: "failed", checks: first.verification!.checks });
+    });
+
+    it("says that a version failed its checks also when a saved state does not say why", async () => {
+      const first = make({ check: () => Promise.resolve(own("failed")) });
+      await first.deploy("padel", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(first.snapshot())) as { entries: { versions: Record<string, unknown>[] }[] };
+      delete saved.entries[0]!.versions[0]!.failedCheck;
+      const second = make();
+      second.restore(saved);
+      expect(await second.restart("padel")).toMatchObject({ lastError: "Version 1 is running, but it failed its checks.", failure: { kind: "checks", attempt: 1 } });
+    });
+
+    it("says again that the running version failed its checks when a saved state had lost the warning", async () => {
+      const first = make({ check: () => Promise.resolve(own("failed")) });
+      const s = await first.deploy("padel", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(first.snapshot())) as { entries: Record<string, unknown>[] };
+      const read = () => {
+        const next = make();
+        next.restore(saved);
+        return next.status("padel");
+      };
+      expect(read()).toMatchObject({ lastError: s.lastError, failure: s.failure });
+      // What a worker saved after a restart or rollback had cleared the warning. How it came to run is not known, so nothing repairs it unasked.
+      delete saved.entries[0]!.trouble;
+      expect(read()).toMatchObject({ state: "running", lastError: s.lastError, failure: { kind: "checks", attempt: 1, byHand: true } });
+    });
+
     it("starts a version afresh after the project's own criteria have played with it, and only then", async () => {
       await make({ check: () => Promise.resolve({ state: "basic", checks: [own("passed", "app-home").checks[0]!] }) }).deploy("padel", src(), nodePlan);
       expect(serves()).toBe(1);
@@ -431,7 +569,7 @@ describe("the Hosting Controller", () => {
     await expect(c.deploy("a", src, detectHosting({ packageJson: null, files: ["notes.txt"] }))).rejects.toThrow(/start command/);
     await expect(c.deploy("a", src, nodePlan, { diskMb: 0.000001 })).rejects.toThrow(/over its/);
     await c.deploy("padel", src, nodePlan);
-    await expect(c.deploy("other", src, nodePlan)).rejects.toThrow(/Only 1 projects/);
+    await expect(c.deploy("other", src, nodePlan)).rejects.toThrow("The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.");
     expect(c.status("other").state).toBe("not_deployed");
     // A project may redeploy itself even when the machine is full.
     await expect(c.deploy("padel", src, nodePlan)).resolves.toMatchObject({ state: "running" });
@@ -580,6 +718,39 @@ describe("the Hosting Controller", () => {
     await after.stop("padel");
     expect(await after.wake("padel")).toBe(false);
     expect(await after.wake("never")).toBe(false);
+  });
+
+  it("tells the owner why a visit did not wake it when the server is full, and clears that once it starts", async () => {
+    const c = make({ idleStopMs: 60_000, maxProjects: 1 });
+    const app = (name: string) => project(name, { "package.json": "{}", "server.js": "x" });
+    await c.deploy("padel", app("padel"), nodePlan);
+    now += 61_000;
+    await c.tick();
+    await c.deploy("secret-other", app("secret-other"), nodePlan);
+    expect(c.noRoom("padel")).toBe(true);
+    expect(await c.wake("padel")).toBe(false);
+    const full = "Not started when someone opened it. The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.";
+    expect(c.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: full });
+    // Still told after a restart of the worker, and it is still only paused.
+    const after = make({ idleStopMs: 60_000, maxProjects: 1 });
+    after.restore(JSON.parse(JSON.stringify(c.snapshot())));
+    expect(after.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: full });
+    await c.stop("secret-other");
+    expect(c.noRoom("padel")).toBe(false);
+    expect(await c.wake("padel")).toBe(true);
+    expect(c.status("padel")).toMatchObject({ state: "running", lastError: null });
+  });
+
+  it("drops the full-server message when a person stops the paused project", async () => {
+    const c = make({ idleStopMs: 60_000, maxProjects: 1 });
+    const app = (name: string) => project(name, { "package.json": "{}", "server.js": "x" });
+    await c.deploy("padel", app("padel"), nodePlan);
+    now += 61_000;
+    await c.tick();
+    await c.deploy("other", app("other"), nodePlan);
+    await c.wake("padel");
+    expect(await c.stop("padel")).toMatchObject({ state: "stopped", lastError: null });
+    expect(c.noRoom("padel")).toBe(false);
   });
 
   it("says what a running project takes, and leaves out what it cannot read", async () => {
@@ -737,5 +908,254 @@ describe("the Hosting Controller", () => {
     await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "z" }), nodePlan);
     expect(c.status("padel").build).toEqual({ attempt: 3, ok: true });
   });
-});
 
+  describe("capacity", () => {
+    // The owner is what stands before the dash in the project's name.
+    const ownerOf = (p: string) => p.split("-")[0]!;
+    const app = (name: string) => project(name, { "package.json": "{}", "server.js": "x" });
+    const page = (name: string) => project(name, { "index.html": "<h1>hi</h1>" });
+    const pagePlan = detectHosting({ packageJson: null, files: ["index.html"] });
+    const later = (c: HostingController, more: Parameters<typeof make>[0]) => {
+      const next = make(more);
+      next.restore(JSON.parse(JSON.stringify(c.snapshot())));
+      return next;
+    };
+    // Holds back every start of a container until let go.
+    const gate = () => {
+      let go!: () => void;
+      const open = new Promise<void>((r) => (go = r));
+      const real = docker.run;
+      docker.run = async (args, o) => {
+        if (args[0] === "run" && !args.includes("--rm")) await open;
+        return real(args, o);
+      };
+      return { go: () => go(), done: () => { docker.run = real; } };
+    };
+
+    it("counts server apps for each person and for the whole machine, and says which limit it is without naming anyone", async () => {
+      const c = make({ ownerOf, maxProjects: 3, maxPerUser: 2 });
+      await c.deploy("ann-1", app("a"), nodePlan);
+      await c.deploy("ann-2", app("a"), nodePlan);
+      await expect(c.deploy("ann-3", app("a"), nodePlan)).rejects.toThrow("You already run 2 server apps, which is your limit. Stop one of yours first.");
+      await c.deploy("bo-1", app("a"), nodePlan);
+      await expect(c.deploy("cy-1", app("a"), nodePlan)).rejects.toThrow("The hosting server is full: 3 of 3 server apps are running. Stop one of yours, or try again later.");
+      const one = make({ ownerOf, maxPerUser: 1 });
+      await one.deploy("ann-1", app("a"), nodePlan);
+      await expect(one.deploy("ann-2", app("a"), nodePlan)).rejects.toThrow("You already run 1 server app, which is your limit. Stop one of yours first.");
+    });
+
+    it("gives a static site no container slot, and static sites their own limits", async () => {
+      const c = make({ ownerOf, maxProjects: 1, maxSites: 2, maxSitesPerUser: 1 });
+      await c.deploy("ann-site", page("p"), pagePlan);
+      await expect(c.deploy("ann-app", app("a"), nodePlan)).resolves.toMatchObject({ state: "running" });
+      await expect(c.deploy("ann-two", page("p"), pagePlan)).rejects.toThrow("You already run 1 static site, which is your limit. Stop one of yours first.");
+      await c.deploy("bo-site", page("p"), pagePlan);
+      await expect(c.deploy("cy-site", page("p"), pagePlan)).rejects.toThrow("The hosting server is full: 2 of 2 static sites are published. Stop one of yours, or try again later.");
+    });
+
+    it("counts neither what sleeps, is stopped nor failed", async () => {
+      const c = make({ maxProjects: 1, idleStopMs: 60_000 });
+      await c.deploy("sleepy", app("a"), nodePlan);
+      now += 61_000;
+      await c.tick();
+      await c.deploy("stopped", app("a"), nodePlan);
+      await c.stop("stopped");
+      script.runCode = 1;
+      expect((await c.deploy("broken", app("a"), nodePlan)).state).toBe("failed");
+      script.runCode = 0;
+      await expect(c.deploy("next", app("a"), nodePlan)).resolves.toMatchObject({ state: "running" });
+    });
+
+    it("checks a redeploy that changes kind against the new kind, and counts the old container while it still serves", async () => {
+      const full = make({ maxSites: 1 });
+      await full.deploy("site", page("p"), pagePlan);
+      await full.deploy("app", app("a"), nodePlan);
+      await expect(full.deploy("app", page("p"), pagePlan)).rejects.toThrow(/static site is published/);
+      const c = make({ maxProjects: 1 });
+      await c.deploy("app", app("a"), nodePlan);
+      let during: Promise<unknown> | null = null;
+      const d = make({ maxProjects: 1, check: () => { during ??= d.deploy("other", app("a"), nodePlan).catch((e: Error) => e.message); return Promise.resolve({ state: "basic", checks: [] }); } });
+      d.restore(JSON.parse(JSON.stringify(c.snapshot())));
+      await d.deploy("app", page("p"), pagePlan);
+      expect(await during).toMatch(/hosting server is full/);
+      await expect(d.deploy("other", app("a"), nodePlan)).resolves.toMatchObject({ state: "running" });
+    });
+
+    it("cannot be overrun by deploys, starts, restarts, rollbacks or wakes that arrive at the same time", async () => {
+      const c = make({ maxProjects: 1, idleStopMs: 60_000 });
+      await c.deploy("sleeps", app("a"), nodePlan);
+      await c.deploy("sleeps", app("a"), nodePlan);
+      now += 61_000;
+      await c.tick();
+      await c.deploy("off", app("a"), nodePlan);
+      await c.stop("off");
+      const g = gate();
+      try {
+        const first = c.deploy("first", app("a"), nodePlan);
+        await expect(c.deploy("second", app("a"), nodePlan)).rejects.toThrow(/hosting server is full/);
+        await expect(c.start("off")).rejects.toThrow(/hosting server is full/);
+        await expect(c.restart("off")).rejects.toThrow(/hosting server is full/);
+        await expect(c.rollback("sleeps")).rejects.toThrow(/hosting server is full/);
+        expect(await c.wake("sleeps")).toBe(false);
+        g.go();
+        await first;
+      } finally {
+        g.done();
+      }
+    });
+
+    it("restarts in place: the slot is never free while it restarts", async () => {
+      const c = make({ maxProjects: 1 });
+      await c.deploy("padel", app("a"), nodePlan);
+      const g = gate();
+      try {
+        const again = c.restart("padel");
+        await expect(c.deploy("other", app("a"), nodePlan)).rejects.toThrow(/hosting server is full/);
+        g.go();
+        expect(await again).toMatchObject({ state: "running", current: { version: 1 }, lastError: null });
+      } finally {
+        g.done();
+      }
+      await c.stop("padel");
+      expect(await c.restart("padel")).toMatchObject({ state: "running", current: { version: 1 } });
+      await expect(c.restart("never")).rejects.toThrow(/nothing to start/);
+    });
+
+    it("keeps its slot while it is started again after a crash", async () => {
+      const c = make({ maxProjects: 1 });
+      await c.deploy("padel", app("a"), nodePlan);
+      script.running = "false 1";
+      await c.tick();
+      script.running = "true 0";
+      await expect(c.deploy("other", app("a"), nodePlan)).rejects.toThrow(/hosting server is full/);
+      now += 3_000;
+      await c.tick();
+      expect(c.status("padel").state).toBe("running");
+    });
+
+    it("does not bring back more than the limits after a restart of the worker: the rest sleep", async () => {
+      const c = make({ ownerOf });
+      await c.deploy("ann-1", app("a"), nodePlan);
+      await c.deploy("ann-2", app("a"), nodePlan);
+      await c.deploy("bo-1", app("a"), nodePlan);
+      await c.deploy("ann-s1", page("p"), pagePlan);
+      await c.deploy("ann-s2", page("p"), pagePlan);
+      const next = later(c, { ownerOf, maxProjects: 2, maxPerUser: 1, maxSitesPerUser: 1 });
+      expect(["ann-1", "bo-1", "ann-s1"].map((p) => next.status(p).state)).toEqual(["running", "running", "running"]);
+      for (const p of ["ann-2", "ann-s2"]) expect(next.status(p)).toMatchObject({ state: "stopped", asleep: true, current: null });
+      const listed = "orq-host-ann-1-v1\norq-host-ann-2-v1\norq-host-bo-1-v1\n";
+      const real = docker.run;
+      docker.run = (args, o) => (args[0] === "ps" ? res(0, listed) : real(args, o));
+      calls.length = 0;
+      expect(await next.cleanup()).toBe(1);
+      docker.run = real;
+      expect(calls.filter((a) => a[0] === "rm").map((a) => a.at(-1))).toEqual(["orq-host-ann-2-v1"]);
+    });
+
+    it("says what is taken, and which projects have a kept version", async () => {
+      const c = make({ ownerOf, maxProjects: 4, maxPerUser: 2, maxSites: 9, maxSitesPerUser: 5 });
+      await c.deploy("ann-1", app("a"), nodePlan);
+      await c.deploy("ann-s", page("p"), pagePlan);
+      await c.deploy("bo-1", app("a"), nodePlan);
+      await c.stop("bo-1");
+      expect(c.capacity()).toEqual({
+        containers: { used: 1, max: 4, perUser: 2 },
+        sites: { used: 1, max: 9, perUser: 5 },
+        projects: [{ project: "ann-1", containers: 1, sites: 0, held: true }, { project: "ann-s", containers: 0, sites: 1, held: true }, { project: "bo-1", containers: 0, sites: 0, held: true }],
+      });
+    });
+  });
+
+  describe("stability", () => {
+    const app = (name = "a") => project(name, { "package.json": "{}", "server.js": "x" });
+    const crashed = async (c: HostingController) => {
+      await c.deploy("padel", app(), nodePlan);
+      script.running = "false 1";
+      await c.tick();
+      script.running = "true 0";
+    };
+
+    it("stops a project that waits to be started again after a crash, and it stays stopped", async () => {
+      const c = make();
+      await crashed(c);
+      expect(await c.stop("padel")).toMatchObject({ state: "stopped", lastError: null });
+      now += 10_000;
+      calls.length = 0;
+      await c.tick();
+      expect(c.status("padel").state).toBe("stopped");
+      expect(calls).toEqual([]);
+    });
+
+    it("respects a stop that arrives while it is being started again", async () => {
+      const c = make();
+      await crashed(c);
+      now += 3_000;
+      const real = docker.run;
+      let go!: () => void;
+      const open = new Promise<void>((r) => (go = r));
+      docker.run = async (args, o) => {
+        if (args[0] === "run") await open;
+        return real(args, o);
+      };
+      const ticking = c.tick();
+      const stopping = c.stop("padel");
+      go();
+      await Promise.all([ticking, stopping]);
+      docker.run = real;
+      expect(c.status("padel")).toMatchObject({ state: "stopped", current: null });
+    });
+
+    it("handles one project's trouble without leaving the others unwatched", async () => {
+      const errors: string[] = [];
+      const c = make({ onError: (what) => errors.push(what) });
+      await c.deploy("bad", app(), nodePlan);
+      await c.deploy("good", app(), nodePlan);
+      const real = docker.run;
+      docker.run = (args, o) => (args.some((a) => a === "orq-host-bad-v1") ? Promise.reject(new Error("docker broke")) : real(args, o));
+      script.running = "false 1";
+      await expect(c.tick()).resolves.toBeUndefined();
+      docker.run = real;
+      expect(errors).toEqual(["project bad"]);
+      expect(c.status("good").state).toBe("starting");
+    });
+
+    it("never leaves a start half-way when docker throws", async () => {
+      const c = make();
+      await c.deploy("padel", app(), nodePlan);
+      await c.stop("padel");
+      const real = docker.run;
+      docker.run = () => Promise.reject(new Error("docker broke"));
+      const s = await c.start("padel");
+      docker.run = real;
+      expect(s).toMatchObject({ state: "failed", lastError: "docker broke" });
+    });
+
+    it("does not start a project while it is being deployed", async () => {
+      const c = make();
+      await c.deploy("padel", app(), nodePlan);
+      await c.stop("padel");
+      const deploying = c.deploy("padel", app(), nodePlan);
+      await expect(c.start("padel")).rejects.toThrow(/already running/);
+      await deploying;
+    });
+
+    it("is not asleep once rolled back or when it could not be woken, and stays asleep when a new deploy of it fails", async () => {
+      const c = make({ idleStopMs: 60_000 });
+      await c.deploy("padel", app(), nodePlan);
+      await c.deploy("padel", app(), nodePlan);
+      const sleep = async () => { now += 61_000; await c.tick(); };
+      await sleep();
+      script.buildCode = 1;
+      expect(await c.deploy("padel", app(), nodePlan)).toMatchObject({ state: "stopped", asleep: true });
+      script.buildCode = 0;
+      expect(await c.rollback("padel")).not.toHaveProperty("asleep");
+      await sleep();
+      // The server's own trouble passes, so it stays asleep and the next visit tries again.
+      script.runCode = 1;
+      expect(await c.wake("padel")).toBe(false);
+      expect(c.status("padel")).toMatchObject({ state: "stopped", asleep: true });
+      script.runCode = 0;
+      expect(await c.wake("padel")).toBe(true);
+    });
+  });
+});

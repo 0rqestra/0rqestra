@@ -509,12 +509,33 @@ export function checklistItems(view, projectId, { mine = false, archived = false
 
 const LOCAL_RUN_TEXT = { running: 'Running', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
 
+// What a run that ended "done" still lacks, or null: its status alone does not say the work is finished.
+function remainingWork(run, changes) {
+  const tasks = run.tasks || [];
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const open = tasks.filter((t) => t.status !== 'done' && t.status !== 'unverified').length;
+  const unverified = tasks.filter((t) => t.status === 'unverified').length;
+  const held = changes?.held?.length || 0;
+  const unused = run.connection?.unconnected?.length || 0;
+  if (run.undone) return { label: 'Undone', outcome: 'The changes of this run were undone.' };
+  if (open) return { label: 'Not finished', outcome: `${count(open, 'part is', 'parts are')} not done.` };
+  if (held) return { label: 'Not finished', outcome: `${count(held, 'file has', 'files have')} not reached the ${changes.project ? 'project' : 'folder'}.` };
+  if (run.tests?.running) return { label: 'Testing', outcome: 'The tests are still running.' };
+  if (run.tests?.state === 'failed' || run.verification?.build === 'failed' || ['failed', 'blocked'].includes(run.integration?.state)) return { label: 'Checks failed', outcome: 'The checks the app ran do not pass.' };
+  if (unused) return { label: 'Not finished', outcome: `${count(unused, 'new file is', 'new files are')} not used by the product yet.` };
+  if (unverified) return { label: 'Not verified', outcome: `${count(unverified, 'part was', 'parts were')} not reviewed or tested.` };
+  return null;
+}
+
 // What the linked run did: this computer's own run if it is here, else its work brief from the
 // server. finished: the run ended well, so "Mark done" is offered (the person decides).
-export function checklistRunState(item, localRuns = []) {
+export function checklistRunState(item, localRuns = [], changesByRun = {}) {
   if (!item?.runId) return null;
   const local = localRuns.find((r) => r.id === item.runId);
-  if (local) return { label: LOCAL_RUN_TEXT[local.status] || local.status, outcome: local.outcome || null, finished: local.status === 'done', title: local.goal || '' };
+  if (local) {
+    const left = local.status === 'done' ? remainingWork(local, changesByRun?.[local.id]) : null;
+    return { label: left?.label || LOCAL_RUN_TEXT[local.status] || local.status, outcome: left?.outcome || local.outcome || null, finished: local.status === 'done' && !left, title: local.goal || '' };
+  }
   if (item.run) return { label: BRIEF_STATUS_TEXT[item.run.status] || item.run.status, outcome: item.run.outcome || null, finished: item.run.status === 'completed', title: item.run.title || '' };
   return { label: 'Run not shared yet', outcome: null, finished: false, title: '' };
 }

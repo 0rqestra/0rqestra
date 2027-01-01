@@ -136,6 +136,16 @@ describe('what the hosting row says about it', () => {
     expect(repairStalled([run('failed')])).toBe(false);
   });
 
+  it('sees that a repair whose files were all held back published nothing', () => {
+    const asked = { kind: 'user', auto: 'repair', text: 'Repair it' };
+    const messages = [asked, { kind: 'team', run: { id: 'r1', status: 'done', files: [{ path: 'game/server.js' }] } }];
+    const held = [{ path: 'game/server.js', why: 'x' }];
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1, held } })).toBe(true);
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1, applied: 1, held } })).toBe(false);
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1 } })).toBe(false);
+    expect(repairStalled(messages, {})).toBe(false);
+  });
+
   it('lists the checks with what was wrong, and whether they are of the version that runs', () => {
     expect(checksOf(failedChecks)).toMatchObject({ version: 2, running: false, rows: [{ id: 'app-home', status: 'passed', detail: '' }, { id: 'join-by-code', status: 'failed', detail: 'the answer was 409' }, { id: 'play-in-sync', status: 'failed' }] });
     expect(checksOf(running({ verification: { attempt: 1, state: 'passed', checks: [check('a', 'passed', 'seen')] } }))).toMatchObject({ running: true, rows: [{ detail: '' }] });
@@ -171,5 +181,20 @@ describe('a file the server lacked', () => {
     expect(await deletedFile(history(entry(1, 'put', 'game/server.js')), 'game', 'match.js')).toBeNull();
     expect(await deletedFile(history(entry(2, 'delete', 'src/match.js'), entry(3, 'delete', 'src/match.ts')), '', 'src/match')).toBeNull();
     expect(await deletedFile(history(entry(2, 'delete', 'secret.js')), 'game', '../../secret.js')).toBeNull();
+  });
+});
+
+describe('a refused first deploy', () => {
+  it('has no stage: nothing runs, so it is not "Running, not verified"', () => {
+    const view = { state: 'not_deployed', version: null, versions: [], pending: { action: 'deploy', status: 'failed', message: 'The hosting server is full.' } };
+    expect(deliveryStage(view)).toBeNull();
+  });
+});
+
+describe('the checks of a version that was rolled back to by an older worker', () => {
+  it('are still offered, and said to be not kept', () => {
+    expect(checksOf({ version: 1, verification: { attempt: 1, at: 1, state: 'waiting', checks: [], revision: null } })).toMatchObject({ version: 1, running: true, rows: [] });
+    expect(checksOf({ version: 1, verification: { attempt: 2, at: 1, state: 'running', checks: [], revision: null } })).toBeNull();
+    expect(checksOf({ version: 1, verification: null })).toBeNull();
   });
 });

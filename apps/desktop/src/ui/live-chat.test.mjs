@@ -454,8 +454,8 @@ describe('products in the tree', () => {
   });
 
   it('builds the preview address with the entry page and a version', () => {
-    expect(previewUrl('pabc', web, 3)).toBe('orqestra-preview://pabc/web/index.html?v=3');
-    expect(previewUrl('pabc', { ...root, entry: 'my page.html' })).toBe('orqestra-preview://pabc/my%20page.html?v=0');
+    expect(previewUrl('pabc', web, 3)).toBe('http://pabc/web/index.html?v=3');
+    expect(previewUrl('pabc', { ...root, entry: 'my page.html' })).toBe('http://pabc/my%20page.html?v=0');
     expect(previewUrl(null, web)).toBeNull();
   });
 });

@@ -760,7 +760,8 @@ function applyTeamEventCore(run, event) {
       const list = Array.isArray(event.tasks) ? event.tasks : [];
       const known = (a) => run.tasks.find((x) => x.id === a.id);
       const tasks = list.length && list.some((a) => !known(a))
-        ? list.map((a) => { const t = known(a) || { id: String(a.id), title: String(a.title || a.id).slice(0, 160), role: String(a.role || ''), deliverables: Array.isArray(a.deliverables) ? a.deliverables : [], status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] }; return { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName }; })
+        // A split task is a part now: it keeps only its own files and title, so no file stands under two tasks.
+        ? list.map((a) => { const old = known(a); const t = old ? { ...old, ...(a.title ? { title: String(a.title).slice(0, 160) } : {}), ...(Array.isArray(a.deliverables) ? { deliverables: a.deliverables } : {}) } : { id: String(a.id), title: String(a.title || a.id).slice(0, 160), role: String(a.role || ''), deliverables: Array.isArray(a.deliverables) ? a.deliverables : [], status: 'waiting', agentId: null, attempt: 0, note: null, review: null, files: [] }; return { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName }; })
         : run.tasks.map((t) => { const a = list.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; });
       return { ...run, coordination: null, tasks };
     }
@@ -982,7 +983,7 @@ export function plannerOf(graph) {
 // plan can build on files that already exist.
 export function outstandingRequirements(run) {
   const open = (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
-    title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
+    title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string'),
     ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}), ...(t.status === 'unverified' ? { verify: true } : {}),
   }));
   // Files the run made that nothing in the product uses (a 3D view no page loads): every part can pass while the person
@@ -1001,7 +1002,7 @@ export function outstandingRequirements(run) {
     title: `Connect ${files} to the product`.slice(0, 160), role: String(owner?.role || 'Developer').slice(0, 40), deliverables: [entries[0] || c.unconnected[0]],
     // Any start file will do: a next plan that changes one of them takes this on (keepRequirements).
     ...(entries.length ? { anyOf: entries.slice(0, 3) } : {}),
-    goal: `Nothing in the product uses ${c.unconnected.join(', ')} yet, so the person does not see it. Import, link or call ${c.unconnected.length === 1 ? 'it' : 'them'} from the files the product starts from${entries.length ? ` (${entries.slice(0, 3).join(', ')})` : ''}, so the feature works in the product itself.`.slice(0, 600),
+    goal: `Nothing in the product uses ${c.unconnected.join(', ')} yet, so the person does not see it. Import, link or call ${c.unconnected.length === 1 ? 'it' : 'them'} from the files the product starts from${entries.length ? ` (${entries.slice(0, 3).join(', ')})` : ''}, so the feature works in the product itself.`.slice(0, 2800),
   }];
 }
 
@@ -1026,8 +1027,9 @@ export function resolveDependencies(plan, earlierRuns = []) {
       const before = earlier(d);
       const files = [...new Set((before?.files || []).map((f) => f?.path).filter((x) => typeof x === 'string' && x))];
       if (before && before.status === 'done' && files.length) {
-        for (const file of files.slice(0, 6)) refs.push({ file, why: `Made by "${String(before.title).slice(0, 80)}" in an earlier round.`, full: true });
-        met.push({ task: t.id, dependsOn: d, files: files.slice(0, 6) });
+        // Every file; only the first few are sent in full, the rest as the main process shortens references.
+        for (const [i, file] of files.entries()) refs.push({ file, why: `Made by "${String(before.title).slice(0, 80)}" in an earlier round.`, full: i < 6 });
+        met.push({ task: t.id, dependsOn: d, files });
         continue;
       }
       const want = new Set((before?.deliverables || []).map(normPath));
@@ -1051,25 +1053,97 @@ export function resolveDependencies(plan, earlierRuns = []) {
 // wrote nothing read "Files already in the project folder: none" while the API, tests and README were there (Commercial
 // padel test), so the new plan never pointed the web page at the API and its agent had to ask the person.
 export function replanMessage(run, earlier = [], held = []) {
-  const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
-  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))].slice(0, 60);
+  return replanParts(run, earlier, held).text;
+}
+
+// The files that did not reach the folder, as a requirement of the next plan, when the message only counts some of them:
+// keepRequirements then puts back every one the plan leaves out.
+export function heldRequirements(run, earlier = [], held = []) {
+  if (!replanParts(run, earlier, held).heldCut) return [];
+  return [{ title: 'Write again the files that did not reach the folder', role: 'Developer', deliverables: held.map((f) => f.path) }];
+}
+
+// The chat takes a message of at most 20,000 characters (main/chat-service.ts), whatever the run's size: every part of
+// the message has its own share. A list of files that does not fit is grouped by folder, then counted by folder; the
+// app itself keeps every file in the next plan (requirements, keepRequirements).
+const SHARE = { goal: 600, summary: 600, tasks: 3500, present: 1800, held: 3600, tests: 3400, open: 3200, check: 1600 };
+const cutText = (v, n) => { const s = String(v ?? ''); return s.length > n ? `${s.slice(0, n - 1)}…` : s; };
+
+// Lines that fit in `room`; the rest are counted in one last line.
+function fitLines(lines, room, rest) {
+  const out = [];
+  let used = 0;
+  for (const line of lines) {
+    if (used + line.length + 1 > room - 120) break;
+    out.push(line);
+    used += line.length + 1;
+  }
+  return out.length < lines.length ? [...out, rest(lines.length - out.length)] : out;
+}
+
+function fileList(paths, room) {
+  const whole = paths.join(', ');
+  if (whole.length <= room) return { text: whole, cut: false };
+  const folders = new Map();
+  for (const p of paths) {
+    const i = p.lastIndexOf('/');
+    const dir = p.slice(0, i + 1);
+    folders.set(dir, [...(folders.get(dir) || []), p.slice(i + 1)]);
+  }
+  const grouped = [...folders].map(([dir, names]) => (dir && names.length > 1 ? `${dir}{${names.join(', ')}}` : names.map((n) => dir + n).join(', '))).join(', ');
+  if (grouped.length <= room) return { text: grouped, cut: false };
+  const counted = [...folders].map(([dir, names]) => `${cutText(dir || './', 160)} (${names.length} file${names.length === 1 ? '' : 's'}, e.g. ${cutText(names[0], 80)})`);
+  const shown = fitLines(counted, room, (n) => `and ${n} more folders`);
+  return { text: `${paths.length} files in ${shown.join('; ')}`, cut: true };
+}
+
+function requirementLines(list, room) {
+  const line = (title, files) => `- ${title}${files ? `: ${files}` : ''}`;
+  const whole = list.map((r) => line(r.title, r.deliverables.join(', ')));
+  if (whole.join('\n').length <= room) return whole;
+  // The parts of one split task are one requirement here.
+  const merged = new Map();
+  for (const r of list) {
+    const title = cutText(r.title.replace(/ \(part \d+ of \d+\)$/, ''), 100);
+    merged.set(title, [...(merged.get(title) || []), ...r.deliverables]);
+  }
+  const each = Math.max(160, Math.floor(room / Math.min(merged.size, 8)) - 120);
+  return fitLines([...merged].map(([title, files]) => line(title, fileList(files, each).text)), room, (n) => `- and ${n} more requirements`);
+}
+
+function replanParts(run, earlier, held) {
+  const task = (t) => cutText(`- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`, 500);
+  // What is not done comes first when not every task fits.
+  const all$ = run.tasks.map(task);
+  const tasks = all$.join('\n').length <= SHARE.tasks ? all$
+    : fitLines([...run.tasks].sort((a, b) => (a.status === 'done') - (b.status === 'done')).map(task), SHARE.tasks, (n) => `- and ${n} more tasks`);
+  const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))];
   // What never reached the folder is listed by itself, never as something that is there.
   const outside = new Set((held || []).map((f) => f.path.toLowerCase()));
   const present = files.filter((f) => !outside.has(String(f).toLowerCase()));
   const all = outstandingRequirements(run);
   const open = all.filter((r) => !r.verify);
   const check = all.filter((r) => r.verify);
-  const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
-  return [
-    `The team run "${run.goal}" ${run.status !== 'done' ? 'did not finish.' : held?.length ? 'finished, but not every file is in my folder yet.' : 'finished its parts, but not everything it made is used by the product yet.'} ${run.summary || ''}`.trim(),
+  const heldLines = (held || []).map((f) => `- ${f.path}: ${f.why}`);
+  const heldWhole = heldLines.join('\n').length <= SHARE.held;
+  // Too many for a line each: the paths alone, then counted by folder.
+  const heldShort = heldWhole ? null : fileList((held || []).map((f) => f.path), SHARE.held);
+  const failed = run.tests?.state === 'failed' ? run.tests.suites.filter((x) => x.state === 'failed') : [];
+  const goal = cutText(run.goal, SHARE.goal);
+  const ending = `Make a new plan for what is left. Keep the goal "${goal}". Build on the files that exist, and change them only where needed. When a task needs an existing file (for example the API a page calls), add it to the task's handoff references as {"file": "<path>", "full": true}, so its agent reads it instead of asking. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`;
+  const lines = [
+    `The team run "${goal}" ${run.status !== 'done' ? 'did not finish.' : held?.length ? 'finished, but not every file is in my folder yet.' : 'finished its parts, but not everything it made is used by the product yet.'} ${cutText(run.summary || '', SHARE.summary)}`.trim(),
     'Tasks:', ...tasks,
-    `Files already in the project folder: ${present.length ? present.join(', ') : 'none'}.`,
-    ...(held?.length ? ['Not in my folder yet (a task must write each of these again, even if only to confirm it):', ...held.slice(0, 30).map((f) => `- ${f.path}: ${f.why}`)] : []),
-    ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${run.tests.note}). Output:`, ...run.tests.suites.filter((x) => x.state === 'failed').map((x) => `${x.root || 'project'}:\n${x.output.slice(-1200)}`), 'The new plan must make these tests pass.'] : []),
-    ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map(line)] : []),
-    ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
-    `Make a new plan for what is left. Keep the goal "${run.goal}". Build on the files that exist, and change them only where needed. When a task needs an existing file (for example the API a page calls), add it to the task's handoff references as {"file": "<path>", "full": true}, so its agent reads it instead of asking. Fit the team to what went wrong (for example a Debugger after failed reviews, a Tester after bugs). Reply in the language I used earlier in this conversation.`,
-  ].join('\n');
+    `Files already in the project folder: ${present.length ? fileList(present, SHARE.present).text : 'none'}.`,
+    ...(held?.length ? ['Not in my folder yet (a task must write each of these again, even if only to confirm it):', ...(heldWhole ? heldLines : [heldShort.text])] : []),
+    ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${cutText(run.tests.note, 300)}). Output:`, ...failed.slice(0, 3).map((x) => `${x.root || 'project'}:\n${x.output.slice(-Math.min(1200, Math.floor(SHARE.tests / Math.min(3, failed.length)) - 100))}`), 'The new plan must make these tests pass.'] : []),
+    ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...requirementLines(open, SHARE.open)] : []),
+    ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...requirementLines(check, SHARE.check)] : []),
+  ];
+  const cut = Boolean(heldShort?.cut);
+  if (cut || lines.some((l) => / more (requirements|folders)|\d+ files in /.test(l))) lines.push('Some file lists above are shortened to fit. The app adds every file they stand for to your plan when you leave it out, so you need not list them all.');
+  // The shares keep this well under the limit; the instruction at the end is never what is cut.
+  return { text: `${cutText(lines.join('\n'), 20_000 - ending.length - 1)}\n${ending}`, heldCut: cut };
 }
 
 // Automatic recovery (unified-conversation-plan §4.4). A run that failed, or finished with work nobody verified, is
@@ -1405,7 +1479,7 @@ export function productToOpen(before, products) {
 // The preview address of a product: its own host, its entry page, and a version so it reloads after changes.
 export function previewUrl(host, product, version = 0) {
   if (!host || !product) return null;
-  return `orqestra-preview://${host}/${product.entry.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
+  return `http://${host}/${product.entry.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
 }
 
 // ---- Usage in a run's details (Stage 3) -----------------------------------------------------------

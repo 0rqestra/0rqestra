@@ -82,16 +82,36 @@ export function hostedProduct(product) {
 export function remoteStage(view, where = 'remote') {
   const s = state(view);
   if (where !== 'remote' || view?.inApp !== true || s === 'not_deployed') return null;
-  const live = (s === 'running' && !view.asleep) || (s === 'updating' && view.version != null);
+  // While it is started, restarted or stopped there is nothing steady to show; a rollback keeps serving until the other one answers.
+  const replaced = ['Starting', 'Restarting', 'Stopping'].includes(underWay(view));
+  const live = !replaced && ((s === 'running' && !view.asleep) || (s === 'updating' && view.version != null));
   return { live, version: live ? view.version ?? null : null, line: hostLine(view) };
 }
+
+// What was last said to be wrong, worded for the app as it is now. A message written while a version ran is kept after the app was
+// paused or stopped (older hosting workers report it unchanged), and an app that does not run is never said to be running.
+export function problemText(status, text = status?.lastError) {
+  const said = String(text || '').trim();
+  if ((status?.state === 'running' && !status.asleep) || status?.state === 'updating') return said;
+  return said
+    .replace(/\b(Version \d+) is running, but it failed its checks\./g, '$1 failed its checks.')
+    .replace(/, so (version \d+) keeps running\./g, ', so $1 was kept.');
+}
+
+// The command that is under way and replaces or ends what runs, in one word for the row, the preview and the Hosting page; else null.
+// A deploy is not one: the version that runs keeps serving meanwhile, and the row says both.
+const UNDER_WAY = { start: 'Starting', restart: 'Restarting', stop: 'Stopping', rollback: 'Rolling back' };
+export const underWay = (view) => (['queued', 'running'].includes(view?.pending?.status) ? UNDER_WAY[view.pending.action] ?? null : null);
 
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);
+  const doing = underWay(status);
+  if (doing) return doing;
   if (s === 'failed' || (s === 'running' && status?.lastError)) {
-    const why = String(status?.lastError || '').trim().slice(0, 240);
-    return why ? `${HOST_LABEL[s]}: ${why}` : HOST_LABEL[s];
+    const why = problemText(status).slice(0, 240);
+    const label = s === 'running' && status?.asleep ? 'Paused' : HOST_LABEL[s];
+    return why ? `${label}: ${why}` : label;
   }
   if (s === 'running' && status?.asleep) return 'Paused to save resources · starts when someone opens it';
   if (s === 'running' && status?.version) return `${HOST_LABEL[s]} · version ${status.version}`;
@@ -101,12 +121,25 @@ export function hostLine(status) {
 // Why the latest command did not happen, when the state line does not already say so: a deploy that is turned away before anything is
 // built (no files yet, no room for another project) leaves the project's state as it was, and would otherwise end without a word.
 const COMMAND = { deploy: 'Deploy', start: 'Run', stop: 'Stop', restart: 'Restart', rollback: 'Previous version' };
-export function requestProblem(view) {
+export function requestProblem(view, when = whenText) {
   const p = view?.pending;
   const cut = (t) => String(t || '').trim().slice(0, 240);
   const why = p?.status === 'failed' ? cut(p.message) : '';
   if (!why || why === cut(view.lastError)) return null;
-  return `${COMMAND[p.action] ?? 'The last command'} failed: ${why}`;
+  const shown = problemText(view, why).replace(/\bOnly 1 projects\b/g, 'Only 1 project'); // older hosting workers
+  const at = Date.parse(p.finishedAt ?? '');
+  // Old news: the project has reported since, and it runs.
+  if (view.state === 'running' && Date.parse(view.updatedAt ?? '') > at) return null;
+  return `${COMMAND[p.action] ?? 'The last command'} failed${Number.isFinite(at) ? ` (${when(at)})` : ''}: ${shown}`;
+}
+
+const whenText = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+// The chip beside the state (verified-delivery.mjs, deliveryStage) as shown: a sleeping app is Paused, unless something is wrong with it.
+export function shownStage(view, stage) {
+  // The state line already says it.
+  if (underWay(view) && ['starting', 'stopping', 'deploying'].includes(stage?.stage)) return null;
+  return stage && view?.state === 'running' && view.asleep && ['verified', 'unchecked', 'waiting'].includes(stage.stage) ? { stage: 'paused', label: 'Paused' } : stage;
 }
 
 // Whether the running version is built from the files the members see now, and what a deploy would leave out. `status.workspaceVersion` is the workspace version
@@ -196,7 +229,7 @@ export function buildLogPanel(result, picked = null, view = null) {
 export function runtimeLogPanel(result, view = null) {
   const lines = hostLogLines(result?.entries?.[0]?.lines);
   const s = state(view);
-  if (lines.length) return { title: 'Runtime log', lines, empty: null, status: s === 'running' ? 'Live' : s === 'stopped' ? 'Stopped: the last lines it printed' : s === 'failed' ? 'Failed: the last lines it printed' : HOST_LABEL[s] };
+  if (lines.length) return { title: 'Runtime log', lines, empty: null, status: s === 'running' ? (view.asleep ? 'Paused: the last lines it printed' : 'Live') : s === 'stopped' ? 'Stopped: the last lines it printed' : s === 'failed' ? 'Failed: the last lines it printed' : HOST_LABEL[s] };
   const empty = {
     not_deployed: 'Nothing runs yet. Deploy the project first.',
     queued: 'Nothing runs yet: the deploy is waiting for the hosting worker.',

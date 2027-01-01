@@ -14,7 +14,7 @@ import type { IptablesRun } from "./firewall";
 import { cloneRepo, repoToken, type GitHubApp, type GitRun } from "./github-app";
 import { clampLimits, GITHUB_HOSTS, type CloudLimits } from "./limits";
 import type { PreviewServer } from "./preview";
-import type { ProjectFiles, Published } from "./project-files";
+import { StorageCopyError, type ProjectFiles, type Published } from "./project-files";
 import type { ClaimedRun, CloudQueue, EndStatus } from "./queue";
 import type { RegistryMirror } from "./registry-mirror";
 import { RunBox } from "./run-box";
@@ -119,7 +119,19 @@ export class CloudWorker {
     const restored = Boolean(run.attempt > 1 && saved && (await o.files.restore(run.id, saved.attempt, folder, saved.checkpoint ?? undefined)));
     const resumed = restored;
     const journal = resumed ? saved!.journal : null;
-    if (!resumed) await o.files.pull(run.userId, run.projectId, folder, run.id);
+    if (!resumed) {
+      try {
+        await o.files.pull(run.userId, run.projectId, folder, run.id);
+      } catch (e) {
+        // The files cannot be had whole, and another attempt would not change that: the run says why. Other errors are tried again.
+        if (!(e instanceof StorageCopyError)) throw e;
+        const summary = `The run could not start: ${e.message}`;
+        await o.queue.finish(run.id, o.id, "failed", summary, { files: [], published: null, previews: [], usage: null, egress: [], attempt: run.attempt });
+        await disk?.destroy().catch(() => {});
+        fs.rmSync(root, { recursive: true, force: true });
+        return { runId: run.id, status: "failed", summary, published: null, previews: [], resumed };
+      }
+    }
     o.egress.proxy.open(run.id, limits.egressBytes);
     o.mirror?.mirror.open(run.id, (n) => o.egress.proxy.spend(run.id, n));
     const box: RunEnvironment = o.environment

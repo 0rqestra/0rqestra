@@ -59,6 +59,39 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     for (const never of ["node_modules", ".git", "link.txt", ".claude", ".vscode", ".Envrc"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
   });
 
+  it("keeps an earlier conflict copy", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    write(project, "both.txt", "base");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    write(work, "both.txt", "run's version");
+    write(project, "both.txt", "person's version");
+    write(project, "both.txt.from-cloud", "an earlier copy");
+    await files.publish(USER, "p", work, "r1");
+    await files.publish(USER, "p", work, "r1");
+    expect(read(project, "both.txt.from-cloud")).toBe("an earlier copy");
+    expect(read(project, "both.txt.from-cloud-2")).toBe("run's version");
+    expect(fs.existsSync(path.join(project, "both.txt.from-cloud-3"))).toBe(false);
+  });
+
+  it("never publishes a file that holds secrets, and leaves the person's own untouched", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    write(project, ".env", "person");
+    write(project, "server.pem", "person");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    write(work, ".env", "changed by a command");
+    fs.rmSync(path.join(work, "server.pem"));
+    write(work, "api/.env", "made by a command");
+    write(work, ".env.example", "KEY=");
+    expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [".env.example"], deleted: [], conflicts: [] });
+    expect(read(project, ".env")).toBe("person");
+    expect(read(project, "server.pem")).toBe("person");
+    expect(fs.existsSync(path.join(project, "api"))).toBe(false);
+  });
+
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {
     const files = new LocalProjectFiles(path.join(root, "store"));
     const work = path.join(root, "work");

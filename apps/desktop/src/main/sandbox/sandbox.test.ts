@@ -231,19 +231,19 @@ describe("apps in the preview", () => {
       seen.push(`${init.method} ${url}`);
       return new Response("<html><body>Hi</body></html>", { status: 200, headers: { "content-type": "text/html", "content-security-policy": "default-src *", "content-encoding": "gzip", "x-app": "1" } });
     }) as unknown as typeof fetch;
-    const res = await proxyToApp(new Request("orqestra-preview://ahost/list?x=1"), 41234, fetcher);
+    const res = await proxyToApp(new Request("http://ahost/list?x=1"), 41234, fetcher);
     expect(seen).toEqual(["GET http://127.0.0.1:41234/list?x=1"]);
     expect(res.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect(res.headers.get("content-encoding")).toBeNull();
     expect(res.headers.get("x-app")).toBe("1");
     expect(await res.text()).toContain("__orqestra/picker.js");
-    const down = await proxyToApp(new Request("orqestra-preview://ahost/"), 1, (async () => { throw new Error("refused"); }) as unknown as typeof fetch);
+    const down = await proxyToApp(new Request("http://ahost/"), 1, (async () => { throw new Error("refused"); }) as unknown as typeof fetch);
     expect(down.status).toBe(502);
   });
 
   it("keeps redirects to the app inside the preview", () => {
     const h = proxiedHeaders(new Headers({ location: "http://127.0.0.1:41234/login" }), 41234);
     expect(h.get("location")).toBe("/login");
-    expect(proxiedHeaders(new Headers({ location: "https://elsewhere.example/" }), 1).get("location")).toBe("https://elsewhere.example/");
+    expect(proxiedHeaders(new Headers({ location: "https://elsewhere.example/" }), 1).get("location")).toBeNull();
   });
 });

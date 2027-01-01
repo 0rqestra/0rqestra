@@ -43,7 +43,15 @@ export function unfinishedFiles(changes) {
   const files = changes?.held || [];
   if (!files.length) return null;
   const n = files.length;
-  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in your folder.`, files, needsTeam: files.some((f) => f.needsTeam) };
+  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in ${changes.project ? 'the project' : 'your folder'}.`, files, needsTeam: files.some((f) => f.needsTeam) };
+}
+
+// Said at the hosted app, before a deploy fails on it: the files of any run that have not reached a project 0rqestra keeps.
+export function heldWarning(changesByRun) {
+  const files = Object.values(changesByRun || {}).flatMap((c) => (c.project ? c.held || [] : []));
+  if (!files.length) return null;
+  const n = files.length;
+  return { text: `${n} file${n === 1 ? ' has' : 's have'} not reached the project, so a deploy does not include ${n === 1 ? 'it' : 'them'}.`, files };
 }
 
 // A run's files that are in the person's folder, and where the versions they replaced are (main/access/run-backups.ts).
@@ -134,8 +142,23 @@ export function replanAnswered(messages, runMessageId) {
   return !reply.planning && !ROUND.test(String(reply.text || ''));
 }
 
+// What is known of the published app against the run's files (verified-delivery.mjs, publishedCheck).
+function publishedLine(check) {
+  if (check?.state === 'passed') return 'Verified: the published app passed its checks.';
+  if (check?.state === 'verifying') return 'Verifying: the published app is being checked.';
+  if (check?.state === 'publishing') return 'Not verified yet: the app is being published.';
+  if (check?.state === 'superseded') return '';
+  if (check?.state === 'manual') return `Not verified yet: the required automated checks passed, and ${check.count === 1 ? '1 check is' : `${check.count} checks are`} left for a person.`;
+  if (check?.state === 'waiting') return 'Not verified yet: some checks of the published app could not be run.';
+  if (check?.state !== 'failed') return 'Not verified yet: the published app has not been checked with these files.';
+  const what = check.kind === 'checks' ? 'the published app did not pass its checks' : 'the app could not be published';
+  const reason = String(check.reason || '').trim().slice(0, 240);
+  return [`Verification failed: ${what}.`, reason && (/[.!?]$/.test(reason) ? reason : `${reason}.`), check.changed ? 'The files have changed since, and have not been checked again.' : ''].filter(Boolean).join(' ');
+}
+
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
-// published: the project's app is published and checked by the server, so finished code is not yet a product that works.
+// published: the project's app is published and checked by the server, so finished code is not yet a product that works. Either true, or
+// what the server's checks say about it (publishedLine).
 export function runEndMessage(run, { rest = null, published = false } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -176,7 +199,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
     if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), buildLine, testLine || untested].filter(Boolean).join(' ') };
     if (published && runFiles(run).some((f) => CODE_FILE.test(f))) {
       const lead = total > 1 ? `Implementation complete. All ${total} parts are ${checkedWhat(run)}.` : `Implementation complete. The work is ${checkedWhat(run)}.`;
-      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine, 'Not verified yet: the published app has not been checked with these files.'].filter(Boolean).join(' ') };
+      return { tone: 'implemented', text: [lead, fixedLine(done), buildLine, testLine, publishedLine(published)].filter(Boolean).join(' ') };
     }
     return { tone: 'done', text: [doneLine(total, run), fixedLine(done), buildLine, testLine || untested].filter(Boolean).join(' ') };
   }

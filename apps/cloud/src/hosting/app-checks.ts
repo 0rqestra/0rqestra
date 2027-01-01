@@ -89,9 +89,19 @@ const at = (value: unknown, dotted: string): unknown => {
   return v;
 };
 
-// A text holds a part of itself; a list holds an item that is the wanted one, or a text with it in it.
-const contains = (got: unknown, wanted: unknown): boolean => (typeof got === "string" ? got.includes(String(wanted))
-  : Array.isArray(got) && got.some((item) => isDeepStrictEqual(item, wanted) || (typeof item === "string" && item.includes(String(wanted)))));
+const isFields = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+// One object with every named field (dot paths) exactly as given. No fields would match any object, so that names nothing.
+const hasFields = (item: unknown, wanted: unknown): boolean => isFields(item) && isFields(wanted)
+  && Object.keys(wanted).length > 0 && Object.entries(wanted).every(([dotted, want]) => isDeepStrictEqual(at(item, dotted), want));
+
+// A text holds a part of itself; a list holds an item that is the wanted one, an object with the wanted fields, or a text with
+// the wanted one in it. An object is never read as text.
+const contains = (got: unknown, wanted: unknown): boolean => {
+  const inText = (text: string) => typeof wanted !== "object" && text.includes(String(wanted));
+  if (typeof got === "string") return inText(got);
+  return Array.isArray(got) && got.some((item) => isDeepStrictEqual(item, wanted) || hasFields(item, wanted) || (typeof item === "string" && inText(item)));
+};
 
 // The first path that does not hold, as "path = expected, got actual"; null when all do.
 function unmet(value: unknown, match: Match): string | null {

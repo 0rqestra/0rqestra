@@ -35,13 +35,13 @@ function ItemForm({ members, initial, onSave, onCancel, saveLabel }) {
   );
 }
 
-function ChecklistItem({ item, me, members, nameOf, runs, act, onPlan }) {
+function ChecklistItem({ item, me, members, nameOf, runs, changes, act, onPlan }) {
   const [editing, setEditing] = useState(false);
   const [blocking, setBlocking] = useState(false);
   const [reason, setReason] = useState('');
   const [linking, setLinking] = useState(false);
   const api = window.orqestra.teams.checklist;
-  const run = checklistRunState(item, runs);
+  const run = checklistRunState(item, runs, changes);
   const owner = item.assigneeId ? nameOf(item.assigneeId) : null;
   if (editing) {
     return (
@@ -102,7 +102,7 @@ function ChecklistItem({ item, me, members, nameOf, runs, act, onPlan }) {
   );
 }
 
-export function ChecklistPanel({ linked, view, runs = [], onView, onClose, onPlan, notify, Icon }) {
+export function ChecklistPanel({ linked, view, runs = [], changes = {}, onView, onClose, onPlan, notify, Icon }) {
   const drawer = useDrawer(onClose);
   const { team, project } = linked;
   const [mine, setMine] = useState(false);
@@ -144,7 +144,7 @@ export function ChecklistPanel({ linked, view, runs = [], onView, onClose, onPla
         {adding && api && <ItemForm members={team.members} saveLabel="Add" onCancel={() => setAdding(false)} onSave={async (v) => { if (await act(() => api.add(project.id, v))) setAdding(false); }}/>}
         {!api ? null
           : items.length === 0 ? <p className="team-muted">{showArchived ? 'Nothing archived.' : mine ? 'No items are assigned to you.' : 'No items yet. Add what the team needs to do.'}</p>
-          : <ul className="checklist-list">{items.map((i) => <ChecklistItem key={i.id} item={i} me={view.userId} members={team.members} nameOf={nameOf} runs={runs} act={act} onPlan={onPlan}/>)}</ul>}
+          : <ul className="checklist-list">{items.map((i) => <ChecklistItem key={i.id} item={i} me={view.userId} members={team.members} nameOf={nameOf} runs={runs} changes={changes} act={act} onPlan={onPlan}/>)}</ul>}
         <p className="team-muted checklist-foot">Status is set by people: a finished run offers “Mark done”, and you decide. Everyone in {team.name} sees changes live.</p>
       </div>
     </aside>

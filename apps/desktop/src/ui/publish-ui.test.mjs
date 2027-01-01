@@ -75,3 +75,17 @@ describe('the Publish box', () => {
     expect(publishMenu(live(), { canEdit: false }).map((i) => i.id)).toEqual(['open', 'link']);
   });
 });
+
+describe('a check that could not read everything', () => {
+  it('stops publishing and says why, also beside keys it found', () => {
+    expect(securityLine({ checked: 0, findings: [], incomplete: 'More than 20000 files.' })).toEqual({ tone: 'warn', blocked: true, text: 'Not every file could be checked for keys', detail: 'More than 20000 files. Publishing is stopped until every file can be checked.' });
+    expect(securityLine({ checked: 5, findings: [{ file: 'a.js', kind: 'a GitHub token' }], incomplete: 'x could not be read.' })).toMatchObject({ blocked: true, files: ['a.js'] });
+  });
+});
+
+describe('a file that could not be read', () => {
+  it('is said, and the person decides', () => {
+    const line = securityLine({ checked: 3, findings: [], unread: 'The folder locked could not be read.' });
+    expect(line).toEqual({ tone: 'warn', text: 'Not every file could be checked for keys', detail: 'The folder locked could not be read. What cannot be read is not sent from this computer.' });
+  });
+});

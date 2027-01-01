@@ -160,7 +160,7 @@ function ProductThumb({ thumb, host, kind, percent = null }) {
     return () => { alive = false; };
   }, [thumb.type, thumb.projectId, thumb.productId]);
   const glance = useMemo(() => (thumb.type === 'doc' ? docGlance(text, thumb.title) : null), [thumb.type, text, thumb.title]);
-  const url = thumb.type === 'app' ? `orqestra-preview://${thumb.host}/?v=${at}` : (thumb.type === 'page' || thumb.type === 'image') && host ? previewUrl(host, { entry: thumb.entry }, at) : null;
+  const url = thumb.type === 'app' ? `http://${thumb.host}/?v=${at}` : (thumb.type === 'page' || thumb.type === 'image') && host ? previewUrl(host, { entry: thumb.entry }, at) : null;
   const done = percent === null ? null : <><span className="pt-pct">{percent}%</span><span className="pt-bar"><i style={{ width: `${percent}%` }}/></span></>;
   if (thumb.type === 'image' && url) return <span className="pt-thumb"><img src={url} alt="" draggable={false}/>{done}</span>;
   if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page" ref={box}><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy" onLoad={thumb.type === 'app' ? takeStill : undefined}/>{done}</span>;

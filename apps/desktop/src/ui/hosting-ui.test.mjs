@@ -1,6 +1,9 @@
+import { deliveryStage } from './verified-delivery.mjs';
+import { overviewStatus } from './hosting-overview.mjs';
+import { rowProblems } from './hosting-overview.mjs';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage, shownStage } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -39,7 +42,9 @@ describe('hosted project controls', () => {
     expect(bar).toMatch(/inCloud: Boolean\(shared\)/);
     expect(bar).toMatch(/controls\.cloudFirst && <div/);
     const app = readFileSync(new globalThis.URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toMatch(/onPutInCloud=\{linkedTeam\?null:\(\)=>setDialog\(\{kind:'project-share',projectId:project\.id\}\)\}/);
+    // Without this the preview keeps saying the files are only on this computer until another project is opened.
+    expect(app).toMatch(/if\(!dialog\)refreshProducts\(activeId\);\},\[Boolean\(dialog\),linkedTeam\?\.project\.id\]/);
+    expect(app).toMatch(/onPutInCloud=\{\(\)=>setDialog\(\{kind:linkedTeam\?'project-access':'project-share',projectId:project\.id\}\)\}/);
   });
 
   it('waits while something is going on', () => {
@@ -119,7 +124,7 @@ describe('which of a project’s products can be hosted', () => {
     const read = (f) => readFileSync(new global.URL(f, import.meta.url), 'utf8');
     expect(read('./Preview.jsx')).toMatch(/const hosted = hostedProduct\(product\);/);
     expect(read('./Preview.jsx')).toMatch(/\{hosted && <HostingBar \{\.\.\.hosted\} /);
-    expect(read('./HostingBar.jsx')).toMatch(/api\.request\(projectId, action, action === 'deploy' && root \? \{ root \} : null, shared\)/);
+    expect(read('./HostingBar.jsx')).toMatch(/api\.request\(projectId, action, action === 'deploy' && root \? \{ root \} : null, shared, \.\.\.\(action === 'deploy' \? \[name\] : \[\]\)\)/);
     expect(read('./App.jsx')).toMatch(/mergeProducts\(productInfo\.products,project\.messages\)\.map\(p=>\(\{\.\.\.p,projectId:project\.id,/);
   });
 });
@@ -140,7 +145,7 @@ describe('what is shown', () => {
     const v = status('not_deployed', asked('deploy', 'failed', NO_FILES));
     expect(hostLine(v)).toBe('Not deployed');
     expect(requestProblem(v)).toBe(`Deploy failed: ${NO_FILES}`);
-    expect(requestProblem(status('running', { version: 1, ...asked('deploy', 'failed', 'Only 1 projects can run at once. Stop one first.') }))).toMatch(/^Deploy failed: Only 1 projects/);
+    expect(requestProblem(status('running', { version: 1, ...asked('deploy', 'failed', 'Only 1 projects can run at once. Stop one first.') }))).toMatch(/^Deploy failed: Only 1 project can run/);
   });
 
   it('names a refused command as its button does', () => {
@@ -368,5 +373,60 @@ describe('an app that cannot run on this computer', () => {
     expect(runsElsewhere({ shared: { remoteOnly: false } })).toBe(false);
     expect(runsElsewhere({ kind: 'app' })).toBe(false);
     expect(runsElsewhere(null)).toBe(false);
+  });
+});
+
+describe('paused and old failures', () => {
+  const failed = { action: 'deploy', status: 'failed', message: 'No room.', finishedAt: '2026-12-30T10:00:00Z' };
+  it('says Paused with the reason when a sleeping app could not be woken', () => {
+    const why = 'Not started when someone opened it. The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.';
+    expect(hostLine(status('running', { asleep: true, lastError: why }))).toBe(`Paused: ${why}`);
+    // A message an older worker saved while the version ran: a paused app is never said to be running.
+    const saved = 'Version 1 is running, but it failed its checks. Join: nobody met';
+    expect(hostLine(status('running', { lastError: saved }))).toBe(`Running: ${saved}`);
+    expect(hostLine(status('running', { asleep: true, lastError: saved }))).toBe('Paused: Version 1 failed its checks. Join: nobody met');
+    expect(remoteStage(status('running', { asleep: true, inApp: true, lastError: saved })).line).toBe('Paused: Version 1 failed its checks. Join: nobody met');
+    const kept = 'Version 2 failed its checks, so version 1 keeps running. Join: nobody met';
+    expect(hostLine(status('running', { asleep: true, lastError: kept }))).toBe('Paused: Version 2 failed its checks, so version 1 was kept. Join: nobody met');
+    expect(rowProblems({ state: 'running', asleep: true, lastError: saved, versions: [1] })).toEqual(['Version 1 failed its checks. Join: nobody met']);
+    expect(rowProblems({ state: 'running', lastError: saved, versions: [1] })).toEqual([saved]);
+  });
+  it('calls a sleeping app Paused in the chip and the runtime log', () => {
+    expect(shownStage(status('running', { asleep: true }), { stage: 'verified', label: 'Verified' })).toEqual({ stage: 'paused', label: 'Paused' });
+    expect(shownStage(status('running', { asleep: true }), { stage: 'failed', label: 'Verification failed' }).label).toBe('Verification failed');
+    expect(shownStage(status('running'), { stage: 'verified', label: 'Verified' }).label).toBe('Verified');
+    expect(shownStage(status('running'), null)).toBeNull();
+    expect(runtimeLogPanel({ entries: [{ lines: ['x'] }] }, status('running', { asleep: true })).status).toBe('Paused: the last lines it printed');
+  });
+  it('says when a request failed', () => {
+    expect(requestProblem(status('stopped', { pending: failed }), () => '30 Dec 11:00')).toBe('Deploy failed (30 Dec 11:00): No room.');
+  });
+  it('drops a failure once the running project has newer status', () => {
+    expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }))).toBeNull();
+    expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T09:00:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
+    expect(requestProblem(status('stopped', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
+  });
+});
+
+describe('one state while a command is under way', () => {
+  const at = (state, action, over = {}) => status(state, { version: 1, versions: [1], inApp: true, pending: { action, status: 'running' }, ...over });
+  it('says Starting, Restarting or Stopping everywhere, whatever was last reported', () => {
+    for (const [action, word] of [['start', 'Starting'], ['restart', 'Restarting'], ['stop', 'Stopping'], ['rollback', 'Rolling back']]) {
+      for (const state of ['running', 'stopped', 'failed', 'starting']) {
+        const view = at(state, action, { lastError: 'Version 1 is running, but it failed its checks.' });
+        expect(hostLine(view)).toBe(word);
+        expect(shownStage(view, deliveryStage(view))).toBeNull();
+        expect(overviewStatus(view).label).toBe(word);
+      }
+    }
+    expect(remoteStage(at('stopped', 'start'))).toMatchObject({ live: false, line: 'Starting' });
+    expect(remoteStage(at('running', 'restart'))).toMatchObject({ live: false, line: 'Restarting' });
+    expect(hostLine(status('starting'))).toBe('Starting');
+  });
+  it('keeps the running version shown while a deploy is on its way', () => {
+    const view = at('running', 'deploy');
+    expect(hostLine(view)).toBe('Running · version 1');
+    expect(shownStage(view, deliveryStage(view))).toMatchObject({ label: 'Deploying' });
+    expect(remoteStage(view).live).toBe(true);
   });
 });

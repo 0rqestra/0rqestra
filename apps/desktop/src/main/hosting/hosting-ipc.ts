@@ -17,9 +17,14 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.view(projectId);
   });
-  ipcMain.handle("hosting:request", async (event, projectId: unknown, action: unknown, manual: unknown, shared: unknown) => {
+  // Every hosted project of the person, and the hosting machine's room.
+  ipcMain.handle("hosting:overview", (event) => {
     guard(event);
-    const id = await hosting.request(projectId, action, manual, shared);
+    return hosting.overview();
+  });
+  ipcMain.handle("hosting:request", async (event, projectId: unknown, action: unknown, manual: unknown, shared: unknown, name: unknown) => {
+    guard(event);
+    const id = await hosting.request(projectId, action, manual, shared, name);
     // The first deploy of a shared app makes its hosting; the node is linked to it so every member's window opens the same one.
     const node = shared as { sharedProjectId?: string; key?: string } | null;
     if (action === "deploy" && node?.sharedProjectId && node.key && artifacts) await artifacts.link(node.sharedProjectId, node.key, hostingProjectFor(node.sharedProjectId, node.key)).catch(() => undefined);

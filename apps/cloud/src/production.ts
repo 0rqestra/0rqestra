@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, type Manifest, type ProjectFiles, type Published, conflictCopy, StorageCopyError } from "./project-files";
+import { isSecretPath } from "../../desktop/src/main/tool-engine/guard";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -148,6 +149,55 @@ export function writeInside(root: string, rel: string, body: Buffer): void {
   fs.writeFileSync(target, body);
 }
 
+// Copies the files listed under a folder of storage as one whole set, and answers each file's SHA-256. A listed file that cannot be
+// read is never left out: when it is still listed the copy fails, and when it was removed since the list was made, what was written
+// is taken away again and the copy starts over from a new list.
+export async function copyListed(
+  store: { list(prefix: string): Promise<string[]>; get(key: string): Promise<Buffer | null> },
+  prefix: string,
+  into: string,
+  // Which files, what to refuse in the whole list, and what to refuse in a file (with the bytes copied so far, it included).
+  o: { wanted?: (rel: string) => boolean; listed?: (count: number) => void; check?: (rel: string, body: Buffer, total: number) => void } = {},
+): Promise<Map<string, string>> {
+  let had = false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    // Only what is really under the folder, written only inside the folder it is copied to.
+    const rels = (await store.list(prefix)).filter((k) => k.startsWith(`${prefix}/`)).map((k) => k.slice(prefix.length + 1)).filter((rel) => safeRel(rel) && (o.wanted?.(rel) ?? true));
+    // Read access lost on the way shows as an empty list (row-level security), which is not an empty project.
+    if (had && rels.length === 0) throw new StorageCopyError("The project's files could no longer be listed, so nothing was copied.");
+    had ||= rels.length > 0;
+    o.listed?.(rels.length);
+    const copied = new Map<string, string>();
+    let total = 0;
+    let removed = false;
+    for (const rel of rels) {
+      const body = await store.get(`${prefix}/${rel}`);
+      if (!body) {
+        if ((await store.list(prefix)).includes(`${prefix}/${rel}`)) throw new StorageCopyError(`${rel} could not be read, so nothing was copied.`);
+        removed = true;
+        break;
+      }
+      total += body.length;
+      o.check?.(rel, body, total);
+      writeInside(into, rel, body);
+      copied.set(rel, sha(body));
+    }
+    if (!removed) return copied;
+    // Only what this copy wrote, and the folders that leaves empty.
+    for (const rel of copied.keys()) {
+      fs.rmSync(path.join(into, rel), { force: true });
+      for (let dir = path.posix.dirname(rel); dir !== "."; dir = path.posix.dirname(dir)) {
+        try {
+          fs.rmdirSync(path.join(into, dir));
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+  throw new StorageCopyError("The project kept changing while its files were copied. Try again in a moment.");
+}
+
 export class SupabaseProjectFiles implements ProjectFiles {
   private readonly seen = new Map<string, Map<string, { size: number; mtimeMs: number; hash: string }>>();
 
@@ -165,18 +215,12 @@ export class SupabaseProjectFiles implements ProjectFiles {
 
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
     const prefix = this.project(userId, projectId);
-    const base: Record<string, string> = {};
-    let bytes = 0;
-    for (const key of await this.store.list(prefix)) {
-      const rel = key.slice(prefix.length + 1);
-      if (!safeRel(rel)) continue;
-      const body = await this.store.get(key);
-      if (!body) continue;
-      bytes += body.length;
-      if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
-      writeInside(into, rel, body);
-      base[rel] = sha(body);
-    }
+    const copied = await copyListed(this.store, prefix, into, {
+      check: (_rel, _body, total) => {
+        if (total > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
+      },
+    });
+    const base: Record<string, string> = Object.fromEntries(copied);
     await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
   }
 
@@ -249,10 +293,11 @@ export class SupabaseProjectFiles implements ProjectFiles {
     const base = raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : {};
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
-    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : null))(await this.store.get(`${prefix}/${rel}`)) : null);
+    // A file that is listed but cannot be read counts as changed ("" matches nothing), so it is never written over or deleted.
+    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : ""))(await this.store.get(`${prefix}/${rel}`)) : null);
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
-      if (!safeRel(rel)) continue;
+      if (!safeRel(rel) || isSecretPath(rel)) continue;
       const body = fs.readFileSync(path.join(from, rel));
       const mine = sha(body);
       const was = base[rel] ?? null;
@@ -260,7 +305,8 @@ export class SupabaseProjectFiles implements ProjectFiles {
       const theirs = await theirsOf(rel);
       if (theirs === mine) continue;
       if (theirs !== was) {
-        await this.store.put(`${prefix}/${rel}.from-cloud`, body);
+        const copy = await conflictCopy(rel, mine, async (name) => (current.has(name) ? theirsOf(name) : undefined));
+        if (copy) await this.store.put(`${prefix}/${copy}`, body);
         out.conflicts.push(rel);
         continue;
       }
@@ -269,7 +315,7 @@ export class SupabaseProjectFiles implements ProjectFiles {
     }
     const gone: string[] = [];
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel) || !current.has(rel)) continue;
+      if (now.has(rel) || !current.has(rel) || isSecretPath(rel)) continue;
       const theirs = await theirsOf(rel);
       if (theirs !== was) { out.conflicts.push(rel); continue; }
       gone.push(`${prefix}/${rel}`);

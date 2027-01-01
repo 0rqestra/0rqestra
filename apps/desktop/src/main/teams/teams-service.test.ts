@@ -9,6 +9,7 @@ import type { GitRun } from "../github/broker";
 import { gitRunner, readCheckout } from "./git-checkout";
 import { LinkStore, SessionStore, type SecretBox } from "./local-store";
 import type { PresenceTarget } from "./presence";
+import { Workspaces } from "../workspace";
 import { announceVersion, TeamsService, type TeamsView } from "./teams-service";
 // @ts-expect-error The window's code is plain JavaScript.
 import { emptyTeams, isTeamLimit, removeEmptyTeam } from "../../ui/teams-ui.mjs";
@@ -2044,5 +2045,81 @@ describe("a folder of the person's own as the shared one", () => {
     expect(fs.readFileSync(path.join(own.folder, "f0.txt"), "utf8")).toBe("mine");
     expect(fs.readFileSync(path.join(own.folder, "f24.txt"), "utf8")).toBe("team");
     expect(a.links.all()[0]!.folder).toBe(own.folder);
+  });
+});
+
+// The owner's files that agents built in the app's own project folder, moved to a Cloud workspace. Wired as main.ts
+// does it: a grant is recorded in the Workspace Registry, and the files to start with come from the resolver.
+describe("a new Cloud workspace starts with the project's files", () => {
+  async function app(name: string) {
+    const server = new FakeSupabase();
+    const data = path.join(tmp, `${name}-${crypto.randomUUID()}`);
+    const granted = new Map<string, { path: string; write: boolean }[]>();
+    let service: TeamsService | null = null;
+    const workspaces = new Workspaces(data, { grantedFolders: (id) => granted.get(id) ?? [], checkoutFor: (id) => service!.checkoutFor(id), repoOf: () => null });
+    const made = computer(name, server, () => server.now, {
+      workspaceDir: (id) => path.join(data, "workspaces", "remote", id),
+      autoSync: false,
+      seedFolder: (id) => workspaces.resolver.resolve(id, "direct").dir,
+      userFolder: (id) => {
+        const found = workspaces.resolver.resolve(id, "direct");
+        return found.source === "app" ? null : found.dir;
+      },
+      grantCheckout: (id, folder) => {
+        granted.set(id, [...(granted.get(id) ?? []), { path: folder, write: true }]);
+        workspaces.recordRemoteWorkspace(id, service!.workspaceFor(id));
+      },
+    });
+    service = made.service;
+    await signIn(made.service, `${name}@example.test`);
+    const local = workspaces.dir("local-a", "direct");
+    fs.mkdirSync(path.join(local, "squares"), { recursive: true });
+    fs.writeFileSync(path.join(local, "squares", "index.html"), "<h1>squares</h1>");
+    const copy = () => workspaces.dir("local-a", "direct");
+    const links = () => new LinkStore(path.join(made.dir, "links.json")).all();
+    return { ...made, server, workspaces, local, copy, links };
+  }
+
+  async function sharedWithoutFolder(a: Awaited<ReturnType<typeof app>>) {
+    const team = (await a.service.createTeam("T")).teams[0]!;
+    const id = crypto.randomUUID();
+    a.server.projects.push({ id, team_id: team.id, name: "Squares", repo_owner: null, repo_name: null, repo_key: null });
+    await a.service.refresh();
+    await a.service.linkWithoutCheckout(id, "local-a");
+    return id;
+  }
+
+  it("copies them when a project shared with a friend is moved to Orqestra Cloud", async () => {
+    const a = await app("seed-shared");
+    const id = await sharedWithoutFolder(a);
+    const { report } = await a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" });
+    expect(report!.uploaded).toEqual(["squares/index.html"]);
+    expect(a.copy()).not.toBe(a.local);
+    expect(fs.readFileSync(path.join(a.copy(), "squares", "index.html"), "utf8")).toBe("<h1>squares</h1>");
+  });
+
+  it("copies them when the project is shared and moved in one step", async () => {
+    const a = await app("seed-new");
+    const { report } = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Squares", kind: "managed" });
+    expect(report!.uploaded).toEqual(["squares/index.html"]);
+  });
+
+  it("says so and keeps the folder on this computer when they cannot be copied, then copies them at a later try", async () => {
+    const a = await app("seed-fails");
+    const id = await sharedWithoutFolder(a);
+    const broken = vi.spyOn(fs, "copyFileSync").mockImplementation(() => {
+      throw new Error("ENOSPC: no space left on device");
+    });
+    try {
+      await expect(a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" })).rejects.toThrow(/could not be copied.*ENOSPC/);
+      await a.service.refresh();
+      expect(a.copy()).toBe(a.local);
+      expect(a.links()[0]!.path).toBe("");
+    } finally {
+      broken.mockRestore();
+    }
+    await a.service.refresh();
+    expect(a.copy()).not.toBe(a.local);
+    expect(fs.readFileSync(path.join(a.copy(), "squares", "index.html"), "utf8")).toBe("<h1>squares</h1>");
   });
 });

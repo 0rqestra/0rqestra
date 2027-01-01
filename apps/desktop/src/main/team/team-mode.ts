@@ -64,6 +64,9 @@ export function jobShape(plan: Plan): JobShape {
 
 export function chooseMode(plan: Plan, choice: ModeChoice = "auto"): ModeDecision {
   const shape = jobShape(plan);
+  // One review of a whole job of this size would not fit in a request: every part is reviewed by itself, also when one
+  // builder was chosen.
+  if (plan.tasks.some((t) => t.part)) return { mode: "team", why: `${shape.files} files, more than one task writes: each part is built and reviewed by itself.`, source: "auto", shape };
   if (choice === "solo") return { mode: "solo", why: "You chose one builder for this run.", source: "you", shape };
   if (choice === "team") return { mode: "team", why: "You chose a team for this run.", source: "you", shape };
   if (shape.parts >= TEAM_MIN_PARTS) {

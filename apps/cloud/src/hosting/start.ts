@@ -7,7 +7,10 @@
 //   ORQ_HOSTING_SSLIP_IP        projects are <name>.<ip-with-dashes>.sslip.io (Dev and tests)
 //   ORQ_HOSTING_RELAY           wss://<live server>/v1/hosting: projects are seen inside the app by their members only, and get no address of their own
 //   ORQ_HOSTING_GATEWAY_PORT    the gateway's port on 127.0.0.1 (default 8830); the reverse proxy sends every hosted name to it
-//   ORQ_HOSTING_MAX_PROJECTS    projects running at once (default 3, at most 10)
+//   ORQ_HOSTING_MAX_PROJECTS    server apps (containers) running at once (default 3, at most 10)
+//   ORQ_HOSTING_MAX_PER_USER    server apps one person may run at once (default 3, at most 10)
+//   ORQ_HOSTING_MAX_SITES       static sites published at once; they take no container (default 50, at most 500)
+//   ORQ_HOSTING_MAX_SITES_PER_USER  static sites one person may publish (default 10, at most 100)
 //   ORQ_HOSTING_IDLE_MINUTES    pause a project nobody used for this long; the next visit starts it (default 15, 0: never)
 
 import fs from "node:fs";
@@ -36,6 +39,9 @@ export interface HostingConfig {
   // The relay in the Live server that the members' apps come through.
   relay?: string;
   maxProjects: number;
+  maxPerUser: number;
+  maxSites: number;
+  maxSitesPerUser: number;
   idleMinutes: number;
 }
 
@@ -68,8 +74,11 @@ export function readHostingConfig(env: NodeJS.ProcessEnv): { config: HostingConf
   if (relay && !/^(?:wss:\/\/[a-z0-9.-]+|ws:\/\/127\.0\.0\.1)(?::\d{1,5})?\/v1\/hosting$/.test(relay)) problems.push("ORQ_HOSTING_RELAY");
   const gatewayPort = int("ORQ_HOSTING_GATEWAY_PORT", 8830, 1024, 65535);
   const maxProjects = int("ORQ_HOSTING_MAX_PROJECTS", 3, 1, 10);
+  const maxPerUser = int("ORQ_HOSTING_MAX_PER_USER", 3, 1, 10);
+  const maxSites = int("ORQ_HOSTING_MAX_SITES", 50, 1, 500);
+  const maxSitesPerUser = int("ORQ_HOSTING_MAX_SITES_PER_USER", 10, 1, 100);
   const idleMinutes = int("ORQ_HOSTING_IDLE_MINUTES", 15, 0, 1440);
-  return problems.length ? { problems } : { config: { gatewayPort, secret, url, ...(relay ? { relay } : {}), maxProjects, idleMinutes } };
+  return problems.length ? { problems } : { config: { gatewayPort, secret, url, ...(relay ? { relay } : {}), maxProjects, maxPerUser, maxSites, maxSitesPerUser, idleMinutes } };
 }
 
 export interface HostingStartOptions {
@@ -112,9 +121,15 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     docker: o.docker,
     root,
     maxProjects: config.maxProjects,
+    maxPerUser: config.maxPerUser,
+    maxSites: config.maxSites,
+    maxSitesPerUser: config.maxSitesPerUser,
+    // The service knows whose each project is, also the ones it takes back after a restart (resume reads them first).
+    ownerOf: (key) => service?.ownerOf(key) ?? null,
+    onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 2_000) : "unknown"}`),
     worker: o.worker,
     ...(o.runtime ? { runtime: o.runtime } : {}),
-    ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker }) } : {}),
+    ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker, onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 2_000) : "unknown"}`) }) } : {}),
     ...(config.idleMinutes > 0 ? { idleStopMs: config.idleMinutes * 60_000 } : {}),
     onEvent: (e) => log(`hosting ${e.project}: ${e.type}${e.version ? ` v${e.version}` : ""}: ${e.detail.replace(/\s+/g, " ").slice(0, 200)}`),
   });
@@ -151,6 +166,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     secret: config.secret,
     onUse: (key) => controller.touch(key),
     wake: (key) => controller.wake(key),
+    noRoom: (key) => controller.noRoom(key),
     onEvent: (e) => log(`hosting gateway ${e.host}: ${e.type}: ${e.detail}`),
   });
   const resumed = await service.resume();

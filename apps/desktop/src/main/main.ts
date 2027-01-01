@@ -97,7 +97,7 @@ import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
 import { watchWindowPage } from "./window-recovery";
 import { noteMainError, recentProblems } from "./problem-log";
-import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
+import { isPreviewUrl, startPreview, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
   errorMessage,
@@ -166,7 +166,6 @@ function onStartupFailure(error: unknown): void {
 }
 
 app.enableSandbox();
-registerPreviewScheme();
 
 app.on("web-contents-created", (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -176,6 +175,10 @@ app.on("web-contents-created", (_event, contents) => {
   contents.on("will-attach-webview", (event) => event.preventDefault());
   // A frame inside the window may only show a project's preview (see preview/products.ts). A hosted project's window has its own rule.
   contents.on("will-frame-navigate", (event) => {
+    if (!event.isMainFrame && !(hostedWindows?.mayGo(contents, event.url, false) ?? isPreviewUrl(event.url))) event.preventDefault();
+  });
+  // Nor may a redirect take such a frame elsewhere (a hosted page's own requests are checked in its session).
+  contents.on("will-redirect", (event) => {
     if (!event.isMainFrame && !(hostedWindows?.mayGo(contents, event.url, false) ?? isPreviewUrl(event.url))) event.preventDefault();
   });
 });
@@ -374,12 +377,11 @@ function createMainWindow(): void {
   // only) for the app's own page (security.ts).
   const inMainWindow = (contents: WebContents | null) => Boolean(contents) && contents === mainWindow?.webContents;
   const allowed = (permission: string, details: MediaPermissionDetails | undefined) =>
-    previewPermission(permission, details?.requestingUrl, isRendererUrl) || microphonePermission(permission, details, isRendererUrl);
+    previewPermission(permission, details?.requestingUrl, isRendererUrl, isPreviewUrl) || microphonePermission(permission, details, isRendererUrl);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
     callback(inMainWindow(contents) && allowed(permission, details)));
   session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
     inMainWindow(contents) && allowed(permission, details));
-  handlePreviewScheme();
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
@@ -493,7 +495,9 @@ function createMainWindow(): void {
 
 app
   .whenReady()
-  .then(() => {
+  .then(async () => {
+    // Before the window: it asks for the previews' addresses. Without the server only the previews are missing.
+    if (firstInstance) await startPreview(app.getPath("userData")).catch((error) => console.error("The preview server did not start:", error));
     if (firstInstance) createMainWindow();
     if (firstInstance) keepOnDisk(() => workGoingOn().teams > 0, () => { void session.defaultSession.flushStorageData(); });
   })

@@ -5,7 +5,7 @@ import { hostingProjectFor } from "./artifacts";
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_repair_claim" | "hosting_repair_reset" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_repair_claim" | "hosting_repair_reset" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing" | "hosting_overview" | "hosting_set_name";
 export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs" | "hosting_testers";
 
 export interface HostingBackend {
@@ -31,6 +31,33 @@ const ADDRESS = /^https:\/\/[a-z0-9.-]{3,200}\/$/;
 const ENTER = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/enter\?g=\d{10,16}\.[0-9a-f-]{36}\.[0-9a-f]{64}&next=%2F[A-Za-z0-9._~%-]{0,200}$/;
 const LINK = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}$/;
 
+export interface HostingPending { action: string; status: string; message: string | null; finishedAt: string | null; mine?: boolean }
+
+// The hosted projects of the person, wherever they were made, and what room the hosting machine has.
+export interface CapacityShare { used: number; max: number; mine: number; perUser: number }
+export interface HostingCapacity { updatedAt: string | null; containers: CapacityShare; sites: CapacityShare }
+export interface HostingOverviewProject {
+  project: string;
+  ownerId: string;
+  owned: boolean;
+  name: string | null;
+  // The app's folder, as it was last deployed.
+  app: string | null;
+  shared: { sharedProjectId: string; key: string } | null;
+  state: string;
+  asleep: boolean;
+  kind: "container" | "files" | null;
+  version: number | null;
+  versions: number[];
+  lastError: string | null;
+  canControl: boolean;
+  // Whether the worker holds it now; null where no worker has said.
+  confirmed: boolean | null;
+  updatedAt: string | null;
+  pending: HostingPending | null;
+}
+export interface HostingOverview { capacity: HostingCapacity | null; projects: HostingOverviewProject[] }
+
 export interface HostingView {
   project: string;
   state: string;
@@ -49,7 +76,7 @@ export interface HostingView {
   // Whose hosting it is (the owner's id), which is what opening it asks for.
   ownerId: string;
   // The latest request, so the window can say "Deploy waiting" before the worker has taken it. mine: this person asked for it.
-  pending: { action: string; status: string; message: string | null; mine?: boolean } | null;
+  pending: HostingPending | null;
   updatedAt: string | null;
   // What the server's checks of the latest started version found, why a version failed, and which workspace version runs.
   verification: HostingVerification | null;
@@ -61,7 +88,7 @@ export interface HostingView {
 
 export interface HostingCheck { id: string; title: string; required: boolean; status: "passed" | "failed" | "waiting"; detail: string }
 export interface HostingVerification { attempt: number; at: number; state: "passed" | "failed" | "waiting" | "basic" | "running"; checks: HostingCheck[]; revision: number | null }
-export interface HostingFailure { kind: string; attempt: number; at: number; summary: string; action: string; file: string | null; revision: number | null }
+export interface HostingFailure { kind: string; attempt: number; at: number; summary: string; action: string; file: string | null; revision: number | null; byHand?: true }
 export interface RepairClaim { claimed: boolean; recent: { attempt: number; signature: string }[] }
 
 const text = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
@@ -87,7 +114,64 @@ function failureOf(raw: unknown): HostingFailure | null {
   const attempt = count(f.attempt);
   const at = count(f.at);
   if (attempt === null || at === null || typeof f.kind !== "string" || !/^[a-z_]{1,40}$/.test(f.kind)) return null;
-  return { kind: f.kind, attempt, at, summary: plain(f.summary, 300), action: plain(f.action, 300), file: plain(f.file, 200) || null, revision: count(f.revision) };
+  return { kind: f.kind, attempt, at, summary: plain(f.summary, 300), action: plain(f.action, 300), file: plain(f.file, 200) || null, revision: count(f.revision), ...(f.byHand === true ? { byHand: true as const } : {}) };
+}
+
+// One line of text from the database, or null.
+// eslint-disable-next-line no-control-regex
+const line = (v: unknown, max: number): string | null => text(v, 2000).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, max) || null;
+const stamp = (v: unknown): string | null => text(v, 40) || null;
+const stateOf = (v: unknown): string => (STATES.includes(v as string) ? (v as string) : "not_deployed");
+const versionsOf = (v: unknown): number[] => (Array.isArray(v) ? v : []).filter((n): n is number => Number.isInteger(n)).slice(0, 20);
+
+function pendingOf(raw: unknown, mine: boolean | null): HostingPending | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = obj(raw);
+  return { action: text(r.action, 20), status: text(r.status, 20), message: text(r.message, 500) || null, finishedAt: stamp(r.finished_at), ...(mine === null ? {} : { mine }) };
+}
+
+// A shared app's node, only when it is the one the hosting is named after.
+function nodeOf(project: string, sharedProjectId: unknown, key: unknown): HostingOverviewProject["shared"] {
+  if (typeof sharedProjectId !== "string" || !UUID.test(sharedProjectId) || typeof key !== "string" || !/^[0-9a-f]{16}$/.test(key)) return null;
+  return hostingProjectFor(sharedProjectId, key) === project ? { sharedProjectId, key } : null;
+}
+
+function capacityOf(raw: unknown): HostingCapacity | null {
+  if (!raw || typeof raw !== "object") return null;
+  const c = obj(raw);
+  const share = (v: unknown): CapacityShare => {
+    const s = obj(v);
+    return { used: count(s.used) ?? 0, max: count(s.max) ?? 0, mine: count(s.mine) ?? 0, perUser: count(s.perUser) ?? 0 };
+  };
+  return { updatedAt: stamp(c.updated_at), containers: share(c.containers), sites: share(c.sites) };
+}
+
+// One row of the overview, from hosting_overview or put together from the tables; what is not a hosted project is dropped.
+function overviewProject(raw: unknown, me: string): HostingOverviewProject[] {
+  const r = obj(raw);
+  const project = r.project_id;
+  const owner = r.owner_id;
+  if (typeof project !== "string" || !PROJECT.test(project) || typeof owner !== "string" || !UUID.test(owner)) return [];
+  const s = obj(r.status);
+  const request = r.request && typeof r.request === "object" ? obj(r.request) : null;
+  return [{
+    project,
+    ownerId: owner,
+    owned: owner === me,
+    name: line(r.name, 80),
+    app: line(r.app, 200),
+    shared: nodeOf(project, r.shared_project_id, r.shared_key),
+    state: stateOf(s.state),
+    asleep: s.asleep === true,
+    kind: s.kind === "container" || s.kind === "files" ? s.kind : null,
+    version: count(s.version),
+    versions: versionsOf(s.versions),
+    lastError: plain(s.lastError, 300) || null,
+    canControl: r.can_control === true,
+    confirmed: typeof r.confirmed === "boolean" ? r.confirmed : null,
+    updatedAt: stamp(r.updated_at),
+    pending: pendingOf(request, typeof request?.mine === "boolean" ? request.mine : null),
+  }];
 }
 
 // What the database said to a sentence for the window. Never the raw error, which can name tables and functions.
@@ -178,6 +262,57 @@ export class Hosting {
     return me;
   }
 
+  // Every hosted project the person owns or shares, whether or not it is in this computer's list, and the room there is.
+  async overview(): Promise<HostingOverview> {
+    const me = this.me();
+    let answer: unknown;
+    try {
+      answer = await this.backend.rpc("hosting_overview", {});
+    } catch (e) {
+      if (!missing(e)) throw friendly(e);
+      return this.overviewFromTables(me);
+    }
+    const a = obj(answer);
+    return { capacity: capacityOf(a.capacity), projects: (Array.isArray(a.projects) ? a.projects : []).slice(0, 200).flatMap((r) => overviewProject(r, me)) };
+  }
+
+  // For a database without hosting_overview: the same rows under row-level security. No capacity, no names, and only an
+  // owner is offered the controls, because the tables do not say who else may use them.
+  private async overviewFromTables(me: string): Promise<HostingOverview> {
+    let projects: unknown[];
+    let statuses: unknown[];
+    let requests: unknown[];
+    try {
+      [projects, statuses, requests] = await Promise.all([
+        this.backend.select("hosted_projects", "select=owner_id,project_id,access,shared_project_id&order=updated_at.desc&limit=200"),
+        this.backend.select("hosting_status", "select=owner_id,project_id,status,updated_at&order=updated_at.desc&limit=200"),
+        this.backend.select("hosting_requests", "select=owner_id,project_id,action,status,message,manual,finished_at,requested_by&order=created_at.desc&limit=200"),
+      ]);
+    } catch (e) {
+      throw friendly(e);
+    }
+    const of = (rows: unknown[], p: Record<string, unknown>) => rows.map(obj).filter((r) => r.owner_id === p.owner_id && r.project_id === p.project_id);
+    return {
+      capacity: null,
+      projects: projects.map(obj).flatMap((p) => {
+        const status = of(statuses, p)[0];
+        const mine = of(requests, p);
+        const latest = mine[0];
+        const shared = p.access === "shared" && typeof p.project_id === "string" && SHARED_APP.test(p.project_id);
+        return overviewProject({
+          owner_id: p.owner_id,
+          project_id: p.project_id,
+          app: obj(mine.find((r) => r.action === "deploy")?.manual).root,
+          ...(shared ? { shared_project_id: p.shared_project_id, shared_key: (p.project_id as string).slice(-16) } : {}),
+          status: status?.status,
+          updated_at: status?.updated_at,
+          request: latest ? { ...latest, ...(typeof latest.requested_by === "string" ? { mine: latest.requested_by === me } : {}) } : null,
+          can_control: p.owner_id === me,
+        }, me);
+      }),
+    };
+  }
+
   // The project's state as the worker last reported it, with the owner's access setting and the latest request.
   async view(projectId: unknown): Promise<HostingView> {
     const project = this.project(projectId);
@@ -189,7 +324,7 @@ export class Hosting {
       [status, requests, access] = await Promise.all([
         this.backend.select("hosting_status", `select=owner_id,status,url,updated_at&project_id=eq.${project}&order=updated_at.desc&limit=5`),
         // A shared app's commands carry the id of whoever deployed it first, so everyone finds the latest by the app's own name; a private project's are the person's own.
-        this.backend.select("hosting_requests", `select=action,status,message,requested_by${SHARED_APP.test(project) ? "" : `&owner_id=eq.${me}`}&project_id=eq.${project}&order=created_at.desc&limit=1`),
+        this.backend.select("hosting_requests", `select=action,status,message,finished_at,requested_by${SHARED_APP.test(project) ? "" : `&owner_id=eq.${me}`}&project_id=eq.${project}&order=created_at.desc&limit=1`),
         this.backend.select("hosted_projects", `select=owner_id,access&project_id=eq.${project}&limit=5`),
       ]);
     } catch (e) {
@@ -201,12 +336,11 @@ export class Hosting {
     const s = obj(row?.status);
     const a = access.map(obj).find((r) => r.owner_id === owner)?.access;
     const req = obj(requests[0]);
-    const state = STATES.includes(s.state as string) ? (s.state as string) : "not_deployed";
     return {
       project,
-      state,
+      state: stateOf(s.state),
       version: Number.isInteger(s.version) ? (s.version as number) : null,
-      versions: (Array.isArray(s.versions) ? s.versions : []).filter((v): v is number => Number.isInteger(v)).slice(0, 20),
+      versions: versionsOf(s.versions),
       lastError: text(s.lastError, 300) || null,
       // eslint-disable-next-line no-control-regex
       log: (Array.isArray(s.log) ? s.log : []).slice(-100).map((l) => text(l, 400).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")),
@@ -218,7 +352,7 @@ export class Hosting {
       access: a === "private" || a === "shared" || a === "public" ? a : null,
       owned: owner === me,
       ownerId: owner,
-      pending: requests.length ? { action: text(req.action, 20), status: text(req.status, 20), message: text(req.message, 500) || null, ...(typeof req.requested_by === "string" ? { mine: req.requested_by === me } : {}) } : null,
+      pending: requests.length ? pendingOf(req, typeof req.requested_by === "string" ? req.requested_by === me : null) : null,
       updatedAt: typeof row?.updated_at === "string" ? row.updated_at.slice(0, 40) : null,
       verification: verificationOf(s.verification),
       failure: failureOf(s.failure),
@@ -266,7 +400,8 @@ export class Hosting {
 
   // Asks the worker to deploy, stop, start, restart or roll back. What to start is set by hand only for a deploy. For a shared app node
   // (`shared`: the project and the node's key) the hosting is the project's, and any editor of the project may ask.
-  async request(projectId: unknown, action: unknown, manual?: unknown, shared?: unknown): Promise<string> {
+  // `name`: what the overview calls the project, kept after a deploy.
+  async request(projectId: unknown, action: unknown, manual?: unknown, shared?: unknown, name?: unknown): Promise<string> {
     const project = this.project(projectId);
     const node = this.app(project, shared);
     if (!HOSTING_ACTIONS.includes(action as HostingAction)) throw new Error("That is not something hosting can do.");
@@ -286,6 +421,9 @@ export class Hosting {
       throw friendly(e);
     }
     if (typeof id !== "string" || !UUID.test(id)) throw new Error("Hosting could not do that. Try again in a moment.");
+    const called = action === "deploy" ? line(name, 80) : null;
+    // The deploy is already asked for: a name that cannot be kept (a database without the function) does not fail it.
+    if (called) await this.backend.rpc("hosting_set_name", { p_project: project, p_name: called, p_shared: node?.sharedProjectId ?? null }).catch(() => undefined);
     return id;
   }
 

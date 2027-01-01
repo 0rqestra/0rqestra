@@ -154,22 +154,23 @@ describe("zoom shortcuts", () => {
 describe("previewPermission", () => {
   const renderer = "file:///opt/Orqestra/resources/app/dist/renderer/index.html";
   const isRenderer = (url: string) => url === renderer;
+  const isPreview = (url: string) => url.startsWith("http://p-abc/");
   it("lets a preview page lock the pointer, and nothing else", () => {
-    expect(previewPermission("pointerLock", "orqestra-preview://p-abc/index.html?v=3", isRenderer)).toBe(true);
-    expect(previewPermission("fullscreen", "orqestra-preview://p-abc/index.html", isRenderer)).toBe(false);
+    expect(previewPermission("pointerLock", "http://p-abc/index.html?v=3", isRenderer, isPreview)).toBe(true);
+    expect(previewPermission("fullscreen", "http://p-abc/index.html", isRenderer, isPreview)).toBe(false);
     for (const p of ["media", "geolocation", "notifications", "clipboard-read", "openExternal", "hid", "usb"]) {
-      expect(previewPermission(p, "orqestra-preview://p-abc/", isRenderer)).toBe(false);
+      expect(previewPermission(p, "http://p-abc/", isRenderer, isPreview)).toBe(false);
     }
   });
   it("lets only the app's own page go fullscreen", () => {
-    expect(previewPermission("fullscreen", renderer, isRenderer)).toBe(true);
-    expect(previewPermission("fullscreen", "file:///tmp/other.html", isRenderer)).toBe(false);
-    expect(previewPermission("pointerLock", renderer, isRenderer)).toBe(false);
+    expect(previewPermission("fullscreen", renderer, isRenderer, isPreview)).toBe(true);
+    expect(previewPermission("fullscreen", "file:///tmp/other.html", isRenderer, isPreview)).toBe(false);
+    expect(previewPermission("pointerLock", renderer, isRenderer, isPreview)).toBe(false);
   });
   it("refuses web pages, local servers and missing or broken addresses", () => {
     for (const url of ["https://example.com/", "http://localhost:5173/", "", "not a url", undefined]) {
-      expect(previewPermission("pointerLock", url, isRenderer)).toBe(false);
-      expect(previewPermission("fullscreen", url, isRenderer)).toBe(false);
+      expect(previewPermission("pointerLock", url, isRenderer, isPreview)).toBe(false);
+      expect(previewPermission("fullscreen", url, isRenderer, isPreview)).toBe(false);
     }
   });
 });
@@ -191,7 +192,7 @@ describe("microphonePermission", () => {
     expect(ask({})).toBe(false);
   });
   it("refuses preview pages, frames, other pages and other permissions", () => {
-    expect(ask({ mediaTypes: ["audio"], requestingUrl: "orqestra-preview://p-abc/index.html" })).toBe(false);
+    expect(ask({ mediaTypes: ["audio"], requestingUrl: "http://p-abc/index.html" })).toBe(false);
     expect(ask({ mediaTypes: ["audio"], isMainFrame: false })).toBe(false);
     expect(ask({ mediaTypes: ["audio"], isMainFrame: undefined })).toBe(false);
     for (const url of ["https://example.com/", "http://localhost:5173/", "file:///tmp/other.html", ""]) {
@@ -213,7 +214,7 @@ describe("a hosted project's page", () => {
   });
 
   it("does not reach this computer, the network it is on, or a file", () => {
-    for (const url of ["http://127.0.0.1:3000/", "ws://127.0.0.1:3000/", "https://127.0.0.1/", "http://localhost:23456/", "https://localhost/", "https://192.168.1.1/", "https://[::1]/", "https://0x7f.1/", "https://2130706433/", "https://router/", "https://nas.local/", "https://printer.lan/", "https://db.internal/", "https://me.home.arpa/", "https://localhost./", "http://example.com/", "ftp://example.com/", "file:///etc/passwd", "orqestra-preview://x/", "https://203.0.113.7/", "nonsense"]) expect(may(url), url).toBe(false);
+    for (const url of ["http://127.0.0.1:3000/", "ws://127.0.0.1:3000/", "https://127.0.0.1/", "http://localhost:23456/", "https://localhost/", "https://192.168.1.1/", "https://[::1]/", "https://0x7f.1/", "https://2130706433/", "https://router/", "https://nas.local/", "https://printer.lan/", "https://db.internal/", "https://me.home.arpa/", "https://localhost./", "http://example.com/", "ftp://example.com/", "file:///etc/passwd", "http://x/", "https://203.0.113.7/", "nonsense"]) expect(may(url), url).toBe(false);
   });
 
   it("stays on its own address: the window itself goes nowhere else", () => {

@@ -135,7 +135,7 @@ export function WorkspaceLocations({ projectId, notify }) {
       </ul>
       <details className="cap-project"><summary>Add a server folder (SSH)</summary><RemoteForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
       <details className="cap-project"><summary>Add a network folder</summary><NetworkForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
-      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above. Orqestra Cloud comes later.</p>
+      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above.</p>
     </div>
   );
 }

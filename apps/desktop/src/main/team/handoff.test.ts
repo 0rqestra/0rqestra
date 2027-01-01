@@ -188,11 +188,11 @@ describe("task handoffs at the adapter boundary", () => {
     const decisions = Array.from({ length: 15 }, (_, i) => `Beslut ${i + 1}`);
     const plan = parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: [...refs, { file: "fc24e1b5862/canvas/x.pdf" }], decisions } }, t2] }, roles);
     const h = plan.tasks[0]!.handoff!;
-    // All 24 files and the one written with a folder id in front stay; notes are cut to 10.
+    // All 24 files and the one written with a folder id in front stay, and so does every note.
     expect(h.references).toHaveLength(25);
     expect(h.references[0]).toMatchObject({ file: "canvas/Kurs/F1.pdf" });
     expect(h.references[24]).toMatchObject({ file: "canvas/x.pdf" });
-    expect(h.decisions).toHaveLength(10);
+    expect(h.decisions).toHaveLength(15);
     const many = Array.from({ length: 80 }, (_, i) => ({ file: `canvas/F${i}.pdf` }));
     expect(parsePlan({ ...handoffPlan, tasks: [{ ...t1, handoff: { ...t1.handoff, references: many } }, t2] }, roles).tasks[0]!.handoff!.references).toHaveLength(60);
   });

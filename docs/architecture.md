@@ -115,17 +115,20 @@ every IPC channel added later.
    - navigation and `window.open` blocked;
    - strict Content-Security-Policy (no inline scripts, no remote origins).
    - The one exception is the product preview (2026-11-18). Pages the agents built are shown in an
-     `<iframe>` from the `orqestra-preview://` scheme. The main process serves only files inside that
-     project's `workspace/`, never through a link. Each project gets its own host (a hash of the id),
-     so the frame has its own origin and cannot reach the window, `window.orqestra` or IPC. The page's
-     CSP allows only its own files (no network, no forms sent anywhere), the window's CSP allows only
-     that scheme as a frame, frames cannot navigate anywhere else, and downloads are refused. The
+     `<iframe>` from a server on this computer's loopback address (`main/preview/preview-server.ts`). The
+     main process serves only files inside that project's `workspace/`, never through a link. Each project
+     gets its own host, `<label>.localhost:<port>`, whose label is a keyed hash nobody can guess: the frame
+     has its own origin and cannot reach the window, `window.orqestra` or IPC, and other programs get
+     nothing from the port without the label. The page's CSP allows only its own files (no forms sent
+     anywhere), its `Connection-Allowlist` header allows connections to its own origin only and turns WebRTC
+     off, service workers are refused, frames cannot navigate or be redirected anywhere else, and downloads
+     are refused. The
      agents' code therefore runs only as web code in Chromium's sandbox, never in Node.js and never
      with keys in its environment.
    - **Apps the team built** (a `package.json` with a `dev` or `start` script) run only in a Docker
      container (`main/sandbox/`): a copy of the app's folder, user `node`, no capabilities,
      `no-new-privileges`, memory/CPU/process and time limits, the port on 127.0.0.1 only, and no environment
-     from this computer. The window reaches the app only through the preview scheme (its own host), which
+     from this computer. The window reaches the app only through the preview server (its own host), which
      passes requests to that port and adds the preview's CSP. The `docker` command gets fixed arguments
      built in `sandbox/plan.ts`; nothing from a user or a model becomes an argument.
    - For **Select** in the preview, the preview adds one small script (`main/preview/picker.ts`, served

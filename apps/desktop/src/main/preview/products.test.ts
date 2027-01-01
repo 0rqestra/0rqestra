@@ -85,19 +85,19 @@ describe("preview requests", () => {
   it("serves the project's own files with the right type", () => {
     write("index.html", "<p>hi</p>");
     write("css/style.css", "");
-    expect(resolvePreview(`orqestra-preview://${host}/`, lookup)).toMatchObject({ status: 200, type: "text/html; charset=utf-8" });
-    expect(resolvePreview(`orqestra-preview://${host}/css/style.css?v=3`, lookup)).toMatchObject({ status: 200, file: path.join(dir, "css", "style.css"), type: "text/css; charset=utf-8" });
+    expect(resolvePreview(`http://${host}/`, lookup)).toMatchObject({ status: 200, type: "text/html; charset=utf-8" });
+    expect(resolvePreview(`http://${host}/css/style.css?v=3`, lookup)).toMatchObject({ status: 200, file: path.join(dir, "css", "style.css"), type: "text/css; charset=utf-8" });
   });
 
   it("refuses other schemes, unknown projects, missing files and paths out of the folder", () => {
     write("index.html", "");
     expect(resolvePreview(`file:///${dir}/index.html`, lookup).status).toBe(400);
-    expect(resolvePreview("orqestra-preview://pnope/index.html", lookup).status).toBe(404);
-    expect(resolvePreview(`orqestra-preview://${host}/missing.html`, lookup).status).toBe(404);
-    expect(resolvePreview(`orqestra-preview://${host}/%2e%2e/secret.txt`, lookup).status).toBe(404);
-    expect(resolvePreview(`orqestra-preview://${host}/a/%2e%2e%2f%2e%2e/secret.txt`, lookup).status).toBe(404);
-    expect(resolvePreview(`orqestra-preview://${host}/.env`, lookup).status).toBe(404);
-    expect(resolvePreview(`orqestra-preview://${host}/%E0%A4%A`, lookup).status).toBe(400);
+    expect(resolvePreview("http://pnope/index.html", lookup).status).toBe(404);
+    expect(resolvePreview(`http://${host}/missing.html`, lookup).status).toBe(404);
+    expect(resolvePreview(`http://${host}/%2e%2e/secret.txt`, lookup).status).toBe(404);
+    expect(resolvePreview(`http://${host}/a/%2e%2e%2f%2e%2e/secret.txt`, lookup).status).toBe(404);
+    expect(resolvePreview(`http://${host}/.env`, lookup).status).toBe(404);
+    expect(resolvePreview(`http://${host}/%E0%A4%A`, lookup).status).toBe(400);
   });
 
   it("refuses files reached through a link", () => {
@@ -106,8 +106,8 @@ describe("preview requests", () => {
     try {
       fs.symlinkSync(outside, path.join(dir, "linked"), "dir");
       fs.symlinkSync(path.join(outside, "secret.txt"), path.join(dir, "secret.txt"));
-      expect(resolvePreview(`orqestra-preview://${host}/linked/secret.txt`, lookup).status).toBe(404);
-      expect(resolvePreview(`orqestra-preview://${host}/secret.txt`, lookup).status).toBe(404);
+      expect(resolvePreview(`http://${host}/linked/secret.txt`, lookup).status).toBe(404);
+      expect(resolvePreview(`http://${host}/secret.txt`, lookup).status).toBe(404);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
     }
@@ -181,5 +181,13 @@ describe("which folder the preview shows", () => {
     const { choosePreviewSource } = await import("./products.js");
     expect(choosePreviewSource("/app", "/mine", (r) => r === "/app" ? [p("root", "web", 300)] : [p("root", "web", 200)]).from).toBe("app");
     expect(choosePreviewSource("/app", "/mine", (r) => { if (r === "/mine") throw new Error("gone"); return [p("root", "web", 1)]; }).from).toBe("app");
+  });
+});
+
+describe("a large product", () => {
+  it("lists every file it found, not only the first two hundred", () => {
+    write("index.html", "<title>Big</title>");
+    for (let i = 0; i < 450; i++) write(`data/f${i}.json`, "{}");
+    expect(findProducts(dir)[0]!.files).toHaveLength(451);
   });
 });

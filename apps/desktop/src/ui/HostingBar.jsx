@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage, shownStage, underWay } from './hosting-ui.mjs';
+import { capacityNote, isCapacityRefusal } from './hosting-overview.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
 import { checksOf, deliveryStage, repairLine, removedChecks } from './verified-delivery.mjs';
@@ -18,7 +19,7 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `name`: what the project is called, for the title of its window.
 const CHECK_MARK = { passed: '✓', failed: '✗', waiting: '○' };
 
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null, delivery = null, onPutInCloud = null }) {
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null, delivery = null, onPutInCloud = null, onOpenHosting = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -115,7 +116,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   useEffect(() => {
     if (!api || !ok || started.current || !startsByItself(view, files, { wanted: startsItself, canEdit, shared })) return;
     started.current = true;
-    api.request(projectId, 'deploy', root ? { root } : null, shared)
+    api.request(projectId, 'deploy', root ? { root } : null, shared, name)
       .then(() => { say('Starting it in 0rqestra Cloud.'); return load(); })
       .catch((e) => setError(message(e)));
   }, [api, ok, view, files, startsItself, canEdit, shared?.sharedProjectId, shared?.key]);
@@ -125,20 +126,29 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   useEffect(() => { onRemote?.(remote); }, [Boolean(remote), remote?.live, remote?.version, remote?.line]);
   useEffect(() => () => onRemote?.(null), []);
 
+  // A refusal for lack of room is read again against the room there is now, and leads to the page that shows what takes it.
+  const noRoom = [error, requestProblem(view), view?.lastError].find(isCapacityRefusal) ?? null;
+  const [capacity, setCapacity] = useState(null);
+  useEffect(() => {
+    if (!noRoom || !api?.overview) { setCapacity(null); return undefined; }
+    let live = true;
+    api.overview().then((o) => { if (live) setCapacity(o?.capacity ?? null); }, () => {});
+    return () => { live = false; };
+  }, [api, noRoom, view?.updatedAt]);
   if (!api || !projectId || !ok) return null;
 
   const switchWhere = (next) => { setWhere(next); try { localStorage.setItem(where_key(projectId), next); } catch { /* the choice is only a convenience */ } };
   const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared), inCloud: Boolean(shared) });
   const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); if (name === 'testers' && panel !== 'testers') void loadTesters(); };
   const address = hostAddress(view, view?.url);
-  const stage = view && where === 'remote' ? deliveryStage(view, { repairing: delivery?.plan?.act === 'repair' }) : null;
+  const stage = view && where === 'remote' ? shownStage(view, deliveryStage(view, { repairing: delivery?.plan?.act === 'repair' })) : null;
   const repair = where === 'remote' ? repairLine(delivery?.plan) : null;
   const checks = where === 'remote' ? checksOf(view) : null;
   const removed = where === 'remote' && canEdit ? removedChecks(view) : null;
   const run = async (action, text) => {
     setWorking(true);
     try {
-      await api.request(projectId, action, action === 'deploy' && root ? { root } : null, shared);
+      await api.request(projectId, action, action === 'deploy' && root ? { root } : null, shared, ...(action === 'deploy' ? [name] : []));
       say(text);
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
@@ -146,7 +156,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   const acceptRemoved = async () => {
     setWorking(true);
     try {
-      await api.request(projectId, 'deploy', { ...(root ? { root } : {}), acceptChecks: removed.version }, shared);
+      await api.request(projectId, 'deploy', { ...(root ? { root } : {}), acceptChecks: removed.version }, shared, name);
       say('Accepted. Deploying with the checks as they are now.');
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
@@ -208,12 +218,13 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   };
   return <div className="hosting-bar" aria-label="Hosting">
     <div className="hosting-row">
-      <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
+      <span className={`status-dot ${view?.state === 'running' && !view.asleep && !underWay(view) ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
       {stage && <span className={`hosting-stage hosting-stage-${stage.stage}`}>{stage.label}</span>}
+      {where === 'remote' && delivery?.held && <details className="hosting-note hosting-source hosting-source-warn" role="status"><summary>{delivery.held.text}</summary><ul>{delivery.held.files.map((f) => <li key={f.path}><span className="setup-path">{f.path}</span> <small>{f.why}</small></li>)}</ul></details>}
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
       {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
-      {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
+      {waiting && (view.pending.status === 'queued' || !underWay(view)) && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />
       {controls.openFiles && <button type="button" className="preview-select" title="Open the project's files, the same ones every member sees" onClick={onOpenFiles}>Open Files</button>}
@@ -243,6 +254,10 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     </div>}
     {error && <div className="hosting-error" role="alert">{error}</div>}
     {refused && where === 'remote' && <div className="hosting-error" role="status">{refused}</div>}
+    {noRoom && where === 'remote' && <div className="hosting-share" role="status">
+      {capacityNote(noRoom, capacity) && <span className="hosting-note">{capacityNote(noRoom, capacity)}</span>}
+      {onOpenHosting && <button type="button" className="preview-select" onClick={onOpenHosting}>Open Hosting page</button>}
+    </div>}
     {repair && <div className="hosting-share" role="status">
       <span className="hosting-note">{repair.text}</span>
       {repair.action === 'ask' && <button type="button" className="preview-select" onClick={() => delivery.onRepair()}>Ask the Manager to fix it</button>}
@@ -254,6 +269,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     </div>}
     {panel === 'checks' && checks && <ul className="hosting-checks" aria-label="Checks">
       <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}{checks.revision ? `, built from change ${checks.revision} of the files` : ''}.{checks.lastVerified ? ` Last version that passed: ${checks.lastVerified}.` : ''}</li>
+      {checks.rows.length === 0 && <li className="hosting-note">The checks of this version were not kept. Redeploy to run them again.</li>}
       {checks.rows.map((c) => <li key={c.id} className={`hosting-check hosting-check-${c.status}`}><span aria-label={c.status}>{CHECK_MARK[c.status]}</span> {c.title}{c.required ? '' : ' (optional)'}{c.detail && <small>{c.detail}</small>}</li>)}
     </ul>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">

@@ -29,9 +29,9 @@ function useDocument(product, version) {
 }
 
 // A product the team builds, as a node in the tree and as a live preview beside the chat. The page runs
-// in a frame on its own origin (orqestra-preview://), with no access to the app, the network or keys.
+// in a frame on its own origin (http://<label>.localhost, main/preview/preview-server.ts), with no access to the app, the network or keys.
 // allow-pointer-lock lets a game capture the mouse after a click in it (the main process allows it only for
-// orqestra-preview:// pages); the frame still cannot go fullscreen itself, only the panel around it can.
+// preview pages); the frame still cannot go fullscreen itself, only the panel around it can.
 const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock';
 
 const timeOf = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null);
@@ -40,7 +40,7 @@ const problemCount = (n) => `${n} ${n === 1 ? 'problem' : 'problems'}`;
 const APP_LABEL = { stopped: 'Not running', preparing: 'Preparing', installing: 'Installing', starting: 'Starting', running: 'Running', failed: 'Did not start' };
 // The address the preview shows: a page from the project's files, or a running app through its own host.
 export function productUrl(product, host, version) {
-  if (product.kind === 'app') return product.app?.status?.state === 'running' ? `orqestra-preview://${product.app.host}/?v=${version}` : null;
+  if (product.kind === 'app') return product.app?.status?.state === 'running' ? `http://${product.app.host}/?v=${version}` : null;
   return previewUrl(host, product, version);
 }
 
@@ -236,7 +236,7 @@ function DesktopRunning({ product, Icon }) {
     <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, delivery = null, notify, onPutInCloud = null }) {
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, delivery = null, notify, onPutInCloud = null, onOpenHosting = null }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
   const [landscape, setLandscape] = useState(false);
@@ -287,7 +287,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     };
   }, [full]);
   const frameHost = product?.kind === 'app' ? product.app?.host : host;
-  const tell = (on) => { try { frame.current?.contentWindow?.postMessage({ type: 'orqestra-pick', on }, `orqestra-preview://${frameHost}`); } catch { /* the page is gone */ } };
+  const tell = (on) => { try { frame.current?.contentWindow?.postMessage({ type: 'orqestra-pick', on }, `http://${frameHost}`); } catch { /* the page is gone */ } };
   useEffect(() => {
     const onMessage = (e) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
@@ -356,7 +356,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} delivery={delivery?.(hosted.projectId)} onPutInCloud={onPutInCloud} />}
+    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} delivery={delivery?.(hosted.projectId)} onPutInCloud={onPutInCloud} onOpenHosting={onOpenHosting} />}
     {!remote && isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     {!remote && isApp && appState === 'running' && inContainer(kind) && product.app.status.message && <p className="app-error preview-warning" role="status">{product.app.status.message}</p>}
     <div className={`preview-stage ${remote ? 'preview-hosted' : stageClass}`}>

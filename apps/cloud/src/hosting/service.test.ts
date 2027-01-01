@@ -187,6 +187,30 @@ describe("the hosting worker's loop", () => {
     });
   });
 
+  it("says the real cause when the files cannot be copied, keeps it in the build log, and shows no paths", async () => {
+    const pull = source.pull;
+    const s = serviceFor();
+    try {
+      const failures: [Error, string][] = [
+        [new Error("Storage read failed (500)."), "Storage read failed (500)."],
+        [Object.assign(new Error("ENOSPC: no space left on device, write '/var/lib/orqestra/hosting-tmp/src-1/a'"), { code: "ENOSPC" }), "the hosting server's disk is full."],
+        [new TypeError("fetch failed"), "the file storage could not be reached."],
+      ];
+      for (const [error, why] of failures) {
+        source.pull = () => Promise.reject(error);
+        backend.add(OWNER_A, "padel", "deploy");
+        await s.runOnce();
+        const message = `The project's files could not be copied, so nothing was deployed: ${why}`;
+        expect(backend.last()).toMatchObject({ status: "failed", message });
+        expect(backend.logsPut.at(-1)).toMatchObject({ kind: "build", ok: false, lines: [message] });
+        expect(JSON.stringify([backend.reports, backend.logsPut])).not.toContain("/var/lib");
+      }
+      expect(new Set(backend.logsPut.map((l) => l.attempt)).size).toBe(3);
+    } finally {
+      source.pull = pull;
+    }
+  });
+
   it("says why when something is refused or fails, without internals, and keeps working", async () => {
     const s = serviceFor();
     backend.add(OWNER_A, "gone", "deploy");
@@ -491,6 +515,22 @@ describe("the hosting worker's loop", () => {
     expect(Buffer.byteLength(JSON.stringify(told))).toBeLessThan(16_000);
   });
 
+  it("calls a rollback to a version that failed its checks done, and says that it failed them", async () => {
+    let status: "passed" | "failed" = "failed";
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: status, checks: [{ id: "join", title: "Join", required: true, status, detail: "nobody met" }] }) });
+    const s = serviceFor(controller);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    status = "passed";
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    backend.add(OWNER_A, "padel", "rollback");
+    await s.runOnce();
+    const warning = "Version 1 is running, but it failed its checks. Join: nobody met";
+    expect(backend.last()).toMatchObject({ status: "done", message: `Back to version 1. ${warning}` });
+    expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", version: 1, lastError: warning });
+  });
+
   it("says so when a project has no criteria of its own, or something still has to be checked", async () => {
     let state: "basic" | "waiting" = "basic";
     const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state, checks: [] }) });
@@ -565,5 +605,136 @@ describe("the hosting worker's loop", () => {
     expect(s2.projectOf(a)).toBe("padel");
     expect(s2.ownerOf(a)).toBe(OWNER_A);
   });
-});
 
+  it("refuses over a person's limit, and restarts in place", async () => {
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: "basic", checks: [] }), maxPerUser: 1, ownerOf: (k): string | null => s.ownerOf(k) });
+    const s: HostingService = serviceFor(controller);
+    files[`${OWNER_A}/golf`] = NODE;
+    const restart = vi.spyOn(controller, "restart");
+    const stop = vi.spyOn(controller, "stop");
+    for (const [p, a] of [["padel", "deploy"], ["golf", "deploy"], ["padel", "restart"]] as const) {
+      backend.add(OWNER_A, p, a);
+      await s.runOnce();
+    }
+    expect(backend.finished.map((f) => f.message)).toEqual([running(1), "You already run 1 server app, which is your limit. Stop one of yours first.", "Restarted."]);
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("says a start failed when it did", async () => {
+    let healthy = true;
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(healthy), check: () => Promise.resolve({ state: "basic", checks: [] }) });
+    const s = serviceFor(controller);
+    for (const a of ["deploy", "stop", "start", "restart"] as const) {
+      if (a === "start") healthy = false;
+      backend.add(OWNER_A, "padel", a);
+      await s.runOnce();
+    }
+    expect(backend.finished.map((f) => f.status)).toEqual(["done", "done", "failed", "failed"]);
+    expect(backend.last().message).toMatch(/did not answer/);
+  });
+
+  it("sends a report again when it did not arrive, and finishes the request although reporting and the state file fail", async () => {
+    const real = backend.report;
+    backend.report = () => Promise.reject(new Error("db down"));
+    const errors: string[] = [];
+    const s = new HostingService({ controller: controllerFor(), backend, source, worker: "w1", workdir: path.join(tmp, "work"), stateFile: path.join(tmp, "nowhere", "state.json"), urlOf: () => null, onError: (w) => errors.push(w) });
+    backend.add(OWNER_A, "padel", "deploy");
+    expect(await s.runOnce()).toBe(true);
+    expect(backend.last()).toMatchObject({ status: "done" });
+    expect(errors.some((e) => e.startsWith("report "))).toBe(true);
+    expect(errors).toContain("state file");
+    backend.report = real;
+    await s.sync();
+    expect(backend.reports).toHaveLength(1);
+    await s.sync();
+    expect(backend.reports).toHaveLength(1);
+  });
+
+  it("tells the database everything again every five minutes, so that what drifted there heals", async () => {
+    let wall = 10_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const s = serviceFor();
+      backend.add(OWNER_A, "padel", "deploy");
+      await s.runOnce();
+      // Only a database that has the hosting overview is told the same again (its updated_at then stands still).
+      Object.assign(backend, { reportCapacity: () => Promise.resolve(true) });
+      await s.publishCapacity();
+      const before = backend.reports.length;
+      wall += 299_000;
+      await s.sync();
+      expect(backend.reports).toHaveLength(before);
+      wall += 2_000;
+      await s.sync();
+      expect(backend.reports).toHaveLength(before + 1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("says a project is asleep only while it is stopped for being idle, not while something new is being built for it", async () => {
+    let building: (() => void) | null = null;
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), idleStopMs: 60_000, check: () => Promise.resolve({ state: "basic", checks: [] }), onProgress: () => building?.() });
+    const s = serviceFor(controller);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    now += 61_000;
+    await controller.tick();
+    await s.sync();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", asleep: true, version: 1, kind: "container" });
+    building = () => void s.progress(s.keyOf(OWNER_A, "padel"));
+    backend.add(OWNER_A, "padel", "deploy");
+    const before = backend.reports.length;
+    await s.runOnce();
+    expect(backend.reports[before]!.status).not.toHaveProperty("asleep");
+    expect(backend.reports[before]!.status.state).not.toBe("running");
+  });
+
+  it("publishes what is taken when it changes and at least every minute", async () => {
+    let wall = 10_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const sent: unknown[] = [];
+      let down = true;
+      Object.assign(backend, { reportCapacity: (worker: string, capacity: unknown) => (down ? Promise.reject(new Error("db down")) : (sent.push([worker, capacity]), Promise.resolve())) });
+      const errors: string[] = [];
+      const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: "basic", checks: [] }), ownerOf: (k): string | null => s.ownerOf(k) });
+      const s: HostingService = new HostingService({ controller, backend, source, worker: "w1", workdir: path.join(tmp, "work"), urlOf: () => null, onError: (w) => errors.push(w) });
+      await s.publishCapacity();
+      expect(errors).toEqual(["capacity"]);
+      down = false;
+      await s.publishCapacity();
+      await s.publishCapacity();
+      expect(sent).toHaveLength(1);
+      backend.add(OWNER_A, "padel", "deploy");
+      await s.runOnce();
+      await s.publishCapacity();
+      expect(sent.at(-1)).toEqual(["w1", { containers: { used: 1, max: 3, perUser: 3 }, sites: { used: 0, max: 50, perUser: 10 }, owners: { [OWNER_A]: { containers: 1, sites: 0 } }, held: [`${OWNER_A}/padel`] }]);
+      wall += 61_000;
+      await s.publishCapacity();
+      expect(sent).toHaveLength(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("asks a database without the capacity function again only after ten minutes", async () => {
+    let wall = 10_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => wall);
+    try {
+      const seen: unknown[] = [];
+      let status = 404;
+      const b = new SupabaseHostingBackend({ url: "https://db.test", apiKey: "pub", workerToken: "tok", fetch: ((url: string, init: { body: string }) => (seen.push([url.split("/").pop(), JSON.parse(init.body)]), Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve("") }))) as never });
+      const capacity = { containers: { used: 0, max: 1, perUser: 1 }, sites: { used: 0, max: 1, perUser: 1 }, owners: {}, held: [] };
+      await b.reportCapacity("w1", capacity);
+      await b.reportCapacity("w1", capacity);
+      expect(seen).toEqual([["hosting_capacity_report", { p_worker: "w1", p_capacity: capacity }]]);
+      wall += 600_001;
+      status = 500;
+      await expect(b.reportCapacity("w1", capacity)).rejects.toThrow(/500/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

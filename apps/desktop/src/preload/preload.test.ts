@@ -60,7 +60,7 @@ describe("preload hosting API", () => {
     const invoke = (ipc as unknown as { invoke: ReturnType<typeof vi.fn> }).invoke;
     await import("./preload.js");
     const hosting = (exposed.orqestra as { hosting: Record<string, (...a: unknown[]) => unknown> }).hosting;
-    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "deleteSecret", "link", "logs", "onChanged", "open", "openTesting", "panelClose", "panelMove", "panelReload", "panelShow", "repairClaim", "repairReset", "request", "revoke", "secrets", "setSecret", "setTester", "testers", "testing", "view"]);
+    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "deleteSecret", "link", "logs", "onChanged", "open", "openTesting", "overview", "panelClose", "panelMove", "panelReload", "panelShow", "repairClaim", "repairReset", "request", "revoke", "secrets", "setSecret", "setTester", "testers", "testing", "view"]);
     await hosting.setSecret!("padel", "STRIPE_KEY", 12345, { sharedProjectId: "s", key: "k" });
     expect(invoke).toHaveBeenLastCalledWith("hosting:secret-set", "padel", "STRIPE_KEY", "12345", { sharedProjectId: "s", key: "k" });
     await hosting.logs!("padel", "runtime");
@@ -87,6 +87,10 @@ describe("preload hosting API", () => {
     stop();
     ipc.emit("hosting:changed", {}, { sharedProjectId: "t" });
     expect(seen).toEqual([{ sharedProjectId: "s" }]);
+    invoke.mockClear();
+    await hosting.overview!("ignored");
+    await hosting.request!("padel", "deploy", undefined, null, "Padel");
+    expect(invoke.mock.calls).toEqual([["hosting:overview"], ["hosting:request", "padel", "deploy", undefined, null, "Padel"]]);
     // open takes a project and its name, not an address.
     expect(hosting.open!.length).toBe(2);
     // One more player window is asked for with a plain true, and nothing else counts as that.

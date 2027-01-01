@@ -44,7 +44,7 @@ describe("hosted projects in the window", () => {
   it("shows the state the worker reported, the access setting and the latest request", async () => {
     const v = await setup(running()).hosting.view("padel");
     expect(v).toMatchObject({ project: "padel", state: "running", version: 2, versions: [1, 2], url: URL_OK, access: "private", owned: true, lastError: null });
-    expect(v.pending).toEqual({ action: "deploy", status: "done", message: "Version 2 is running." });
+    expect(v.pending).toEqual({ finishedAt: null, action: "deploy", status: "done", message: "Version 2 is running." });
     expect((await setup().hosting.view("padel"))).toMatchObject({ state: "not_deployed", url: null, access: null, pending: null, owned: true });
   });
 
@@ -411,11 +411,11 @@ describe("verified delivery, as the window is told it", () => {
     const v = await setup({
       hosting_status: [{ owner_id: ME, status: { state: "running", version: 1, versions: [1], lastError: "Version 2 failed its checks.", workspaceVersion: 4,
         verification: { attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409\u0007 wrong", extra: "x" }, { id: 5 }, null] },
-        failure: { kind: "checks", attempt: 2, at: 5, summary: "s".repeat(900), action: "Fix it.", file: null, revision: 6, secret: "no" } } }],
+        failure: { kind: "checks", attempt: 2, at: 5, summary: "s".repeat(900), action: "Fix it.", file: null, revision: 6, byHand: true, secret: "no" } } }],
       hosting_requests: [{ action: "deploy", status: "done", message: "m", requested_by: ME }],
     }).hosting.view(APP);
     expect(v.verification).toEqual({ attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409 wrong" }] });
-    expect(v.failure).toEqual({ kind: "checks", attempt: 2, at: 5, summary: "s".repeat(300), action: "Fix it.", file: null, revision: 6 });
+    expect(v.failure).toEqual({ kind: "checks", attempt: 2, at: 5, summary: "s".repeat(300), action: "Fix it.", file: null, revision: 6, byHand: true });
     expect(v.workspaceVersion).toBe(4);
     expect(v.pending).toMatchObject({ mine: true });
   });
@@ -442,5 +442,101 @@ describe("verified delivery, as the window is told it", () => {
   it("repairs nothing by itself where the database cannot keep the claims", async () => {
     const s = setup({}, { fail: "PGRST202: Could not find the function public.hosting_repair_claim" });
     await expect(s.hosting.claimRepair(APP, { sharedProjectId: SHARED, key: KEY }, 2, 6, "x")).resolves.toBeNull();
+  });
+});
+
+describe("the hosting overview", () => {
+  const ME = "00000000-0000-4000-8000-0000000000aa";
+  const OWNER = "00000000-0000-4000-8000-0000000000bb";
+  const S = "30000000-0000-4000-8000-000000000002";
+  const KEY = "0123456789abcdef";
+  const APP = `${S}-${KEY}`;
+  const AT = "2026-12-30T10:00:00Z";
+  const MISSING = "PGRST202: Could not find the function public.hosting_overview";
+
+  const make = (rpc: (fn: string, args: Record<string, unknown>) => unknown, rows: Partial<Record<HostingTable, unknown[]>> = {}) => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const selects: string[] = [];
+    const hosting = new Hosting({
+      rpc: async (fn, args) => (calls.push([fn, args]), rpc(fn, args)),
+      select: async (table) => (selects.push(table), rows[table] ?? []),
+      open: async () => null,
+      userId: () => ME,
+    }, { openExternal: () => undefined });
+    return { hosting, calls, selects };
+  };
+
+  it("answers the database's list in the window's shape, with capacity", async () => {
+    const s = make(() => ({
+      capacity: { updated_at: AT, containers: { used: 3, max: 10, mine: 1, perUser: 2 }, sites: { used: 4, max: 50, mine: 2, perUser: 20 } },
+      projects: [{
+        project_id: APP, owner_id: OWNER, name: "Game", app: "apps/web", shared_project_id: S, shared_key: KEY, updated_at: AT, can_control: true, confirmed: false,
+        status: { state: "running", asleep: true, kind: "container", version: 3, versions: [1, 2, 3], lastError: null },
+        request: { action: "stop", status: "done", message: null, finished_at: AT, mine: false },
+      }],
+    }));
+    expect(await s.hosting.overview()).toEqual({
+      capacity: { updatedAt: AT, containers: { used: 3, max: 10, mine: 1, perUser: 2 }, sites: { used: 4, max: 50, mine: 2, perUser: 20 } },
+      projects: [{
+        project: APP, ownerId: OWNER, owned: false, name: "Game", app: "apps/web", shared: { sharedProjectId: S, key: KEY }, state: "running", asleep: true, kind: "container",
+        version: 3, versions: [1, 2, 3], lastError: null, canControl: true, confirmed: false, updatedAt: AT,
+        pending: { action: "stop", status: "done", message: null, finishedAt: AT, mine: false },
+      }],
+    });
+    expect(s.calls).toEqual([["hosting_overview", {}]]);
+    expect(s.selects).toEqual([]);
+  });
+
+  it("cleans what it is given, drops what is not a project, and passes nothing it does not know", async () => {
+    const s = make(() => ({
+      capacity: { containers: { used: -1, max: "x" }, sites: null, owners: { [OWNER]: 1 }, held: [OWNER] },
+      projects: ["junk", { project_id: "../x", owner_id: ME }, { project_id: "ok", owner_id: "nobody" }, {
+        project_id: "padel", owner_id: ME, name: "Pa\u0007del\n", app: 5, shared_project_id: S, shared_key: KEY, secret: "no",
+        status: { state: "exploded", kind: "vm", version: "3", versions: ["a", 1], lastError: "bad\u001b", log: ["x"] }, request: null, can_control: "yes", confirmed: "yes",
+      }],
+    }));
+    const o = await s.hosting.overview();
+    expect(o.capacity).toEqual({ updatedAt: null, containers: { used: 0, max: 0, mine: 0, perUser: 0 }, sites: { used: 0, max: 0, mine: 0, perUser: 0 } });
+    expect(o.projects).toEqual([{ project: "padel", ownerId: ME, owned: true, name: "Padel", app: null, shared: null, state: "not_deployed", asleep: false, kind: null, version: null, versions: [1], lastError: "bad", canControl: false, confirmed: null, updatedAt: null, pending: null }]);
+  });
+
+  it("reads the tables where the database has no overview yet, without capacity", async () => {
+    const s = make(() => { throw new Error(MISSING); }, {
+      hosted_projects: [{ owner_id: ME, project_id: "padel", access: "private", shared_project_id: null }, { owner_id: OWNER, project_id: APP, access: "shared", shared_project_id: S }],
+      hosting_status: [{ owner_id: ME, project_id: "padel", status: { state: "stopped", versions: [1] }, updated_at: AT }],
+      hosting_requests: [
+        { owner_id: ME, project_id: "padel", action: "stop", status: "done", message: null, finished_at: AT, requested_by: null },
+        { owner_id: ME, project_id: "padel", action: "deploy", status: "done", manual: { root: "web" }, finished_at: AT },
+      ],
+    });
+    const o = await s.hosting.overview();
+    expect(o.capacity).toBeNull();
+    expect(o.projects).toEqual([
+      expect.objectContaining({ project: "padel", owned: true, state: "stopped", app: "web", name: null, shared: null, canControl: true, confirmed: null, updatedAt: AT, pending: { action: "stop", status: "done", message: null, finishedAt: AT } }),
+      expect.objectContaining({ project: APP, owned: false, state: "not_deployed", shared: { sharedProjectId: S, key: KEY }, canControl: false, pending: null }),
+    ]);
+  });
+
+  it("says other failures in plain words and reads no tables then", async () => {
+    const s = make(() => { throw new Error("permission denied for function hosting_overview"); });
+    await expect(s.hosting.overview()).rejects.toThrow(/^Hosting could not do that/);
+    expect(s.selects).toEqual([]);
+  });
+
+  it("names a project after a deploy, and never fails the deploy over the name", async () => {
+    const RUN = "10000000-0000-4000-8000-000000000001";
+    const s = make(() => RUN);
+    await s.hosting.request("padel", "deploy", undefined, undefined, "  Pa\u0007del \n");
+    await s.hosting.request(APP, "deploy", undefined, { sharedProjectId: S, key: KEY }, "Game");
+    await s.hosting.request("padel", "stop", undefined, undefined, "Padel");
+    await s.hosting.request("padel", "deploy", undefined, undefined, "   ");
+    expect(s.calls.filter(([fn]) => fn === "hosting_set_name")).toEqual([["hosting_set_name", { p_project: "padel", p_name: "Padel", p_shared: null }], ["hosting_set_name", { p_project: APP, p_name: "Game", p_shared: S }]]);
+    const old = make((fn) => { if (fn === "hosting_set_name") throw new Error(MISSING); return RUN; });
+    await expect(old.hosting.request("padel", "deploy", undefined, undefined, "Padel")).resolves.toBe(RUN);
+  });
+
+  it("says when the latest request finished", async () => {
+    const s = make(() => null, { hosting_requests: [{ action: "stop", status: "done", message: null, finished_at: AT }] });
+    expect((await s.hosting.view("padel")).pending).toEqual({ action: "stop", status: "done", message: null, finishedAt: AT });
   });
 });

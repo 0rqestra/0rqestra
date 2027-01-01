@@ -338,6 +338,10 @@ export class RunClaims {
   }
 }
 
+// The most tasks one publish or withdraw call takes (supabase/migrations: publish_shared_tasks).
+const TASKS_PER_CALL = 20;
+const batches = <T>(list: T[]): T[][] => Array.from({ length: Math.ceil(list.length / TASKS_PER_CALL) }, (_, i) => list.slice(i * TASKS_PER_CALL, (i + 1) * TASKS_PER_CALL));
+
 export class SharedTaskCoordinator {
   readonly ttlSeconds: number;
   readonly waitForClaimMs: number;
@@ -394,7 +398,8 @@ export class SharedTaskCoordinator {
     }));
     const run = new RunClaims(this, link.sharedProjectId, info.runId);
     try {
-      if (publish.length) await this.rpc("publish_shared_tasks", { p_project_id: link.sharedProjectId, p_tasks: publish });
+      // In dependency order, so what a task waits for is published in the same call or an earlier one.
+      for (const p_tasks of batches(publish)) await this.rpc("publish_shared_tasks", { p_project_id: link.sharedProjectId, p_tasks });
       for (const t of ordered) {
         const key = keys.get(t.id)!;
         const r = (await this.rpc("claim_shared_task", { p_project_id: link.sharedProjectId, p_key: key, p_run_id: info.runId, p_ttl_seconds: this.ttlSeconds })) as Record<string, unknown>;
@@ -436,7 +441,7 @@ export class SharedTaskCoordinator {
     const fresh = new Set(published);
     for (const c of run.state()) if (!fresh.has(c.key)) await run.finish(c.taskId, "released");
     run.stop();
-    if (published.length) await this.rpc("withdraw_shared_tasks", { p_project_id: projectId, p_keys: published }).catch(() => undefined);
+    for (const p_keys of batches(published)) await this.rpc("withdraw_shared_tasks", { p_project_id: projectId, p_keys }).catch(() => undefined);
   }
 
   // A task of a run changed status (the runner's events): done finishes its claim at once. Phase 8: the task's

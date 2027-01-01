@@ -23,12 +23,13 @@ export function runsOn(project, defaults) {
   return defaults?.runsOn === 'cloud' ? 'cloud' : 'local';
 }
 
-// The run's instructions, from the approved plan: its goal and its tasks.
+// The run's instructions, from the approved plan: its goal and its tasks. Nothing is cut: a text longer than a cloud run
+// takes is refused with the reason (main/cloud/cloud-runs.ts).
 export function cloudGoal(plan) {
   const tasks = Array.isArray(plan?.tasks) ? plan.tasks : [];
-  const lines = tasks.slice(0, 40).map((t) => `- ${String(t.title || '').slice(0, 300)}${t.role ? ` (${String(t.role).slice(0, 80)})` : ''}${t.deliverables ? `: ${String(Array.isArray(t.deliverables) ? t.deliverables.join(', ') : t.deliverables).slice(0, 600)}` : ''}`);
+  const lines = tasks.map((t) => `- ${String(t.title || '').slice(0, 300)}${t.role ? ` (${String(t.role).slice(0, 80)})` : ''}${t.deliverables ? `: ${String(Array.isArray(t.deliverables) ? t.deliverables.join(', ') : t.deliverables)}` : ''}`);
   const goal = String(plan?.goal || '').trim();
-  return [goal, lines.length ? `Tasks:\n${lines.join('\n')}` : ''].filter(Boolean).join('\n\n').slice(0, 20_000);
+  return [goal, lines.length ? `Tasks:\n${lines.join('\n')}` : ''].filter(Boolean).join('\n\n');
 }
 
 export function cloudBudget(maxMicros, spentMicros) {

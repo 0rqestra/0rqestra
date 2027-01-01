@@ -850,7 +850,7 @@ export class TeamsService {
 
   // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
   hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list", "hosting_repair_claim", "hosting_repair_reset", "hosting_add_tester", "hosting_remove_tester", "hosting_testing"].includes(fn)) throw new Error("Unknown hosting call.");
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list", "hosting_repair_claim", "hosting_repair_reset", "hosting_add_tester", "hosting_remove_tester", "hosting_testing", "hosting_overview", "hosting_set_name"].includes(fn)) throw new Error("Unknown hosting call.");
     return this.call((api, token) => api.rpc(token, fn, args));
   }
 
@@ -2658,8 +2658,8 @@ export class TeamsService {
   // linked to its copy (filled from the folder the project already works in, then uploaded).
   async setupProjectWorkspace(raw: unknown): Promise<{ view: TeamsView; report: SyncReport | null }> {
     const v = (raw ?? {}) as Record<string, unknown>;
-    if (typeof v.shareFolder !== "string") return this.setUpWorkspace(v);
-    // A project about to share the person's folder gets no copy of its own meanwhile (linkMirror).
+    // No copy is linked behind the setup's back (linkMirror): an empty copy linked before the project's files are
+    // copied into it would become the folder the project works in, and the files would be read from it.
     const id = String(v.sharedProjectId);
     this.sharing.add(id);
     try {
@@ -2714,8 +2714,13 @@ export class TeamsService {
     const own = this.sharedFolder(id);
     const engine = this.engine(id);
     await engine.sync({ push: false });
-    const seed = own ? null : this.deps.seedFolder?.(localProjectId) ?? null;
-    if (seed && !this.isMirror(seed)) mirror.seedFrom(seed);
+    if (!own) {
+      try {
+        this.seedMirror(mirror, localProjectId);
+      } catch (error) {
+        throw new Error(`The project's files could not be copied into the new workspace: ${(error as Error).message}. They are still in the folder on this computer, which the project keeps using. Orqestra tries again when the project list is refreshed.`, { cause: error });
+      }
+    }
     const report = toReport(await engine.sync({ settleMs: 0 }));
     this.saveLink(localProjectId, id, found.team.id, found.project.repo?.key ?? "", mirror.filesDir);
     this.deps.grantCheckout?.(localProjectId, own?.folder ?? mirror.filesDir);
@@ -2906,7 +2911,7 @@ export class TeamsService {
       nameOf: (u) => (u ? names.get(u) ?? null : null),
       syncState: () => {
         const st = this.syncs.get(id)?.status;
-        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt, files: st.files } : null;
+        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt, files: st.files, version: st.version, held: st.held.length } : null;
       },
       workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
         text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),
@@ -2986,12 +2991,20 @@ export class TeamsService {
 
   // A link saved without a folder (the owner's workspace setup was cut off before it finished, or this
   // member joined before the owner added a workspace) gets this computer's copy once the project's
-  // workspace is ready, so automatic sync starts. The copy is filled from the workspace, not seeded.
+  // workspace is ready, so automatic sync starts. The copy is filled from the workspace (seeded only for an empty one, below).
   private linkMirror(link: CheckoutLink): CheckoutLink {
-    const ws = this.sharedProject(link.sharedProjectId)?.project.workspace;
-    if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "") || this.sharing.has(link.sharedProjectId)) return link;
+    const found = this.sharedProject(link.sharedProjectId);
+    const ws = found?.project.workspace;
+    if (!found || !ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "") || this.sharing.has(link.sharedProjectId)) return link;
     try {
-      const folder = this.mirror(link.sharedProjectId).filesDir;
+      const mirror = this.mirror(link.sharedProjectId);
+      const folder = mirror.filesDir;
+      // Setup stopped before the files were there: whoever set it up gets them copied now, before the empty copy
+      // takes over. A folder of the person's own is never copied without a yes (planSharedFolder).
+      if ((found.team.isOwner || found.project.canConfigureWorkspace) && !ws.usage?.files) {
+        if (this.deps.userFolder?.(link.localProjectId) && !mirror.localFiles().length) return link;
+        this.seedMirror(mirror, link.localProjectId);
+      }
       // The grant resolves the folder on disk, and a new member has none until the first sync.
       fs.mkdirSync(folder, { recursive: true });
       this.saveLink(link.localProjectId, link.sharedProjectId, link.teamId, link.repoKey, folder);
@@ -3000,6 +3013,12 @@ export class TeamsService {
     } catch {
       return link;
     }
+  }
+
+  // The files the project has on this computer, into a new and still empty copy.
+  private seedMirror(mirror: RemoteMirror, localProjectId: string): void {
+    const seed = this.deps.seedFolder?.(localProjectId) ?? null;
+    if (seed && !this.isMirror(seed)) mirror.seedFrom(seed);
   }
 
   private stopSyncs(): void {

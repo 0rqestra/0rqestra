@@ -53,8 +53,12 @@ async function send(app, ctx, view, failure, back) {
   return plan;
 }
 
+// Where the plan for a failure is kept. A version a person chose to run again (byHand, told anew each time it is put back) is kept
+// apart from the repair that was sent when it first failed: nothing has been sent about this time.
+const planKey = (app, failure) => `${app.id}:${failure.attempt}${failure.byHand ? `:${failure.at}` : ''}`;
+
 async function decide(app, ctx, view, failure) {
-  const key = `${app.id}:${failure.attempt}`;
+  const key = planKey(app, failure);
   const settled = ctx.memory.plans.get(key);
   // Asked, and it did not finish: said so, and only the person sends it again.
   if (settled?.act === 'repair' && ctx.stalled) return { act: 'ask', why: 'stalled' };
@@ -63,6 +67,7 @@ async function decide(app, ctx, view, failure) {
   if (view.pending?.mine !== true) return { act: 'wait', why: 'other' };
   if (!ctx.canEdit) return { act: 'wait', why: 'viewer' };
   if (!ctx.autoRepair) return { act: 'ask', why: 'off' };
+  if (failure.byHand) return { act: 'ask', why: 'by_hand' };
   // Putting a file back costs nothing and needs no Manager.
   const back = await lost(app, ctx, failure);
   if (!back && ctx.paid) return { act: 'ask', why: 'paid' };
@@ -81,7 +86,7 @@ export async function watchOnce(apps, ctx) {
       const live = await quietly(() => ctx.live.view(app.shared.sharedProjectId, false));
       if (startsByItself(view, live, { wanted: true, canEdit: ctx.canEdit, shared: app.shared })) {
         ctx.memory.started.add(app.id);
-        await quietly(() => ctx.api.request(app.id, 'deploy', app.root ? { root: app.root } : null, app.shared));
+        await quietly(() => ctx.api.request(app.id, 'deploy', app.root ? { root: app.root } : null, app.shared, app.name));
       }
     }
     const checked = view.verification;
@@ -91,7 +96,9 @@ export async function watchOnce(apps, ctx) {
     }
     const failure = failureOf(view);
     const plan = failure ? await decide(app, ctx, view, failure) : null;
-    seen[app.id] = { view, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' || plan?.act === 'restored' }) };
+    // What this computer has read of the workspace, to tell whether what was checked is what the files are now.
+    const files = app.shared && ctx.live ? await quietly(() => ctx.live.view(app.shared.sharedProjectId, false)) : null;
+    seen[app.id] = { view, files, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' || plan?.act === 'restored' }) };
   }
   return seen;
 }
@@ -102,6 +109,6 @@ export async function repairNow(app, ctx) {
   const failure = view && failureOf(view);
   if (!failure || !ctx.canSend || !ctx.canEdit) return null;
   const plan = await send(app, ctx, view, failure, await lost(app, ctx, failure));
-  if (plan) ctx.memory.plans.set(`${app.id}:${failure.attempt}`, plan);
+  if (plan) ctx.memory.plans.set(planKey(app, failure), plan);
   return plan;
 }
