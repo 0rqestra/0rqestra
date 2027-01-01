@@ -9,7 +9,7 @@ import { dockerCli, type Docker } from "./docker";
 import { fakeDocker } from "./fake-docker";
 import { EgressProxy } from "./egress-proxy";
 import { PreviewServer } from "./preview";
-import { LocalProjectFiles } from "./project-files";
+import { LocalProjectFiles, StorageCopyError } from "./project-files";
 import { MemoryQueue } from "./queue";
 import { CloudWorker, savedJournal } from "./worker";
 
@@ -155,6 +155,19 @@ describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real 
     const nets = await docker.run(["network", "ls", "--filter", `label=dev.orqestra.run=${runId}`, "--format", "{{.Name}}"]);
     expect(nets.stdout.trim()).toBe("");
   }, 180_000);
+
+  it("says which file it could not read instead of working without it", async () => {
+    const queue = new MemoryQueue();
+    const runId = queue.add({ user_id: USER, project_id: "unreadable", goal: "Anything", budget_micros: 100_000 });
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    files.pull = () => Promise.reject(new StorageCopyError("data.json could not be read, so nothing was copied."));
+    const workRoot = path.join(root, "work-unreadable");
+    const worker = new CloudWorker({ id: "w-unreadable", queue, files, docker: fakeDocker((c) => path.join(workRoot, c, "work")),
+      egress: { proxy, port }, workRoot, client: () => scripted({}), models: async () => [], heartbeatMs: 60_000 });
+    expect(await worker.runOnce()).toMatchObject({ runId, status: "failed", summary: "The run could not start: data.json could not be read, so nothing was copied." });
+    expect(queue.runs.get(runId)).toMatchObject({ status: "failed" });
+    expect(fs.existsSync(path.join(workRoot, runId))).toBe(false);
+  });
 
   it("calls a run stopped by the person just as it started a stop, not a failure", async () => {
     fs.mkdirSync(project("early-stop"), { recursive: true });

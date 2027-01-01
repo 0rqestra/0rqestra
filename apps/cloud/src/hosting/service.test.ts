@@ -187,6 +187,30 @@ describe("the hosting worker's loop", () => {
     });
   });
 
+  it("says the real cause when the files cannot be copied, keeps it in the build log, and shows no paths", async () => {
+    const pull = source.pull;
+    const s = serviceFor();
+    try {
+      const failures: [Error, string][] = [
+        [new Error("Storage read failed (500)."), "Storage read failed (500)."],
+        [Object.assign(new Error("ENOSPC: no space left on device, write '/var/lib/orqestra/hosting-tmp/src-1/a'"), { code: "ENOSPC" }), "the hosting server's disk is full."],
+        [new TypeError("fetch failed"), "the file storage could not be reached."],
+      ];
+      for (const [error, why] of failures) {
+        source.pull = () => Promise.reject(error);
+        backend.add(OWNER_A, "padel", "deploy");
+        await s.runOnce();
+        const message = `The project's files could not be copied, so nothing was deployed: ${why}`;
+        expect(backend.last()).toMatchObject({ status: "failed", message });
+        expect(backend.logsPut.at(-1)).toMatchObject({ kind: "build", ok: false, lines: [message] });
+        expect(JSON.stringify([backend.reports, backend.logsPut])).not.toContain("/var/lib");
+      }
+      expect(new Set(backend.logsPut.map((l) => l.attempt)).size).toBe(3);
+    } finally {
+      source.pull = pull;
+    }
+  });
+
   it("says why when something is refused or fails, without internals, and keeps working", async () => {
     const s = serviceFor();
     backend.add(OWNER_A, "gone", "deploy");

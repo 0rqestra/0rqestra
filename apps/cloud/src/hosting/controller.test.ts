@@ -97,6 +97,64 @@ describe("the Hosting Controller", () => {
 
   const crash = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js\n    at finalizeResolution (node:internal/modules/esm/resolve:275:11)";
 
+  it("says only known causes when a deploy breaks, never a path on the server or an error's own text", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const errors: [Error, string][] = [
+      [Object.assign(new Error(`ENOSPC: no space left on device, copyfile '${tmp}/a'`), { code: "ENOSPC" }), "The deploy failed: the hosting server's disk is full."],
+      [Object.assign(new Error(`EACCES: permission denied, open '${tmp}/b'`), { code: "EACCES" }), "The deploy failed: the hosting server could not write or read its files (EACCES)."],
+      [new Error(`bad mount ${tmp} token=supersecretvalue`), "Something went wrong on the hosting worker while deploying. Try again."],
+    ];
+    const logged: unknown[] = [];
+    for (const [error, told] of errors) {
+      const s = await make({ builder: () => Promise.reject(error), onError: (_w, e) => logged.push(e) }).deploy("padel", src, nodePlan);
+      expect(s).toMatchObject({ state: "failed", lastError: told });
+      expect(JSON.stringify([s, events])).not.toMatch(/supersecretvalue|orq-hosting-/);
+    }
+    // The worker's own log keeps the whole error.
+    expect(logged).toEqual(errors.map(([e]) => e));
+  });
+
+  it("keeps the cause of a start that docker refused, without the server's paths or secrets, and logs it whole on the worker", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const host = "/var/lib/orqestra/hosting/padel/v1";
+    const raw = `invalid mount config for type "bind": bind source path does not exist: ${host} (src=${host}:/app:ro, token=supersecretvalue)`;
+    const told = 'invalid mount config for type "bind": bind source path does not exist: <path> (src=<path>:/app:ro, token=***';
+    for (const broken of ["run", "network", "throws"]) {
+      let failing = true;
+      const logged: string[] = [];
+      const wrapped: Docker = {
+        ...docker,
+        run: (args, opts) => {
+          const hit = args[0] === "run" && !args.includes("--rm");
+          if (failing && broken === "run" && hit) return res(1, "", raw);
+          if (failing && broken === "network" && args[0] === "network") return res(1, "", raw);
+          if (failing && broken === "throws" && hit) return Promise.reject(new Error(raw));
+          return docker.run(args, opts);
+        },
+      };
+      const c = make({ docker: wrapped, root: path.join(tmp, broken), onError: (_w, e) => logged.push((e as Error).message) });
+      nets.clear();
+      failing = broken === "throws" ? false : true;
+      let s = await c.deploy("padel", src, nodePlan);
+      if (broken === "throws") {
+        // A start of a kept version takes the same road.
+        await c.stop("padel");
+        failing = true;
+        s = await c.start("padel");
+      }
+      expect(s.lastError, broken).toContain(told);
+      expect(JSON.stringify([s, events]), broken).not.toMatch(/supersecretvalue|var\/lib/);
+      expect(logged.join(), broken).toContain(host);
+    }
+  });
+
+  it("says that the folder to serve has too many files", async () => {
+    const src = project("many", { "dist/index.html": "<h1>" });
+    for (let i = 0; i < 20_001; i++) fs.writeFileSync(path.join(src, "dist", `${i}.txt`), "");
+    const s = await make().deploy("many", src, detectHosting({ packageJson: null, files: ["dist/index.html"], manual: { dir: "dist" } }));
+    expect(s.lastError).toBe("The folder to serve has too many files or could not be read.");
+  }, 60_000);
+
   it("reads a container's log before removing it, and reports the cause before the closed port", async () => {
     const src = project("padel", { "package.json": "{}", "server.js": "x" });
     script.healthy = false;
@@ -314,6 +372,18 @@ describe("the Hosting Controller", () => {
       expect(c.status("padel")).not.toHaveProperty("paused");
       await c.stop("padel");
       expect(c.status("padel").lastError).toBe(why);
+    });
+
+    it("keeps what the checks of a version found when it is rolled back to, also after a restart of the worker", async () => {
+      const c = make({ check: () => Promise.resolve(own("failed")) });
+      const first = await c.deploy("padel", src(), nodePlan);
+      await make({ check: () => Promise.resolve(own("passed")) }).deploy("other", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(c.snapshot())) as unknown;
+      const after = make({ check: () => Promise.resolve(own("passed")) });
+      after.restore(saved);
+      await after.deploy("padel", src(), nodePlan);
+      const back = await after.rollback("padel");
+      expect(back.verification).toMatchObject({ attempt: 1, state: "failed", checks: first.verification!.checks });
     });
 
     it("says that a version failed its checks also when a saved state does not say why", async () => {

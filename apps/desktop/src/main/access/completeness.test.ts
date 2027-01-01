@@ -52,6 +52,26 @@ const inTarget = () => fs.readdirSync(target).sort();
 const history = { "history.js": "exports.list = () => [];\n" };
 const server = { "server.js": "const { list } = require('./history');\nlist();\n" };
 
+describe("a package.json and the file it starts", () => {
+  const pkg = { "package.json": JSON.stringify({ scripts: { start: "node server.js" } }) };
+
+  it("is not delivered by itself while that file is held for review", async () => {
+    setup();
+    run("r1", "done", [{ id: "t1", files: server, approved: false }, { id: "t2", files: pkg }]);
+    const review = await service.reviewRun("p", "r1");
+    const out = await service.applyRun("p", "r1", review.previewId, ["package.json"]);
+    expect(out.missing).toMatchObject([{ path: "server.js", neededBy: ["package.json"], state: "waiting" }]);
+    expect(inTarget()).toEqual([]);
+  });
+
+  it("does not ask for a build output that nobody delivered", async () => {
+    setup();
+    write(workspace, { "dist/server.js": "" });
+    run("r1", "done", [{ id: "t1", files: { "package.json": JSON.stringify({ main: "dist/server.js", scripts: { build: "tsc", start: "node dist/server.js" } }) } }]);
+    expect((await apply("r1", ["package.json"])).applied).toEqual(["package.json"]);
+  });
+});
+
 describe("a run's files that need others", () => {
   it("names a file an earlier run left waiting, writes nothing, and applies when that is accepted", async () => {
     setup();

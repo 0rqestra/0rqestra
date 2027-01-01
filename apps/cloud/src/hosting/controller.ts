@@ -13,7 +13,7 @@ import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { checkApp, requiredIds, VERIFICATION_STATES, type AppBrowser, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
 import { isHostingPlan, type HostingPlan } from "./detect";
-import { buildBoxFault, diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
+import { buildBoxFault, diagnoseBuild, diagnoseStart, failureLine, safeCause, scrubHost, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
 import { checkIntegrity } from "./integrity";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
@@ -104,6 +104,8 @@ interface Version {
   verification?: VerificationState;
   // Which required check it failed, without the project's secrets: told again each time this version runs.
   failedCheck?: { title: string; detail: string };
+  // Every check's result, so that going back to this version shows what was found then.
+  checks?: CheckResult[];
   byHand?: true;
   // Required checks that it, or a version before it, took away and no person has accepted.
   gone?: string[];
@@ -220,6 +222,12 @@ function savedCheck(raw: unknown): { title: string; detail: string } | null {
   return typeof c?.title === "string" && typeof c.detail === "string" ? { title: c.title.slice(0, 300), detail: c.detail.slice(0, 2000) } : null;
 }
 
+function savedChecks(raw: unknown): CheckResult[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.slice(0, 50).filter((c): c is CheckResult => typeof c?.id === "string" && typeof c.title === "string" && typeof c.detail === "string" && ["passed", "failed", "waiting"].includes(c.status))
+    .map((c) => ({ id: c.id.slice(0, 64), title: c.title.slice(0, 300), required: c.required !== false, status: c.status, detail: c.detail.slice(0, 400) }));
+}
+
 // Why the latest attempt failed, taken back only when it looks like what snapshot() writes. An older snapshot has none of it.
 function savedTrouble(raw: unknown): { failed: boolean; error: string | null; failure: ProjectFailure | null } {
   const t = raw as { failed?: unknown; error?: unknown; failure?: Partial<ProjectFailure> | null } | null | undefined;
@@ -306,6 +314,16 @@ export class HostingController {
     return this.reserved(project, this.entry(project), kindOf(plan), () => this.runDeploy(project, source, plan, limits, o.acceptChecks));
   }
 
+  // A deploy that ended before there was anything to build (its files could not be copied): kept as that attempt's build log.
+  noteAttempt(project: string, line: string): void {
+    this.assertProject(project);
+    const e = this.entry(project);
+    // A deploy or a start under way keeps its own log.
+    if (this.busy.has(project)) return;
+    e.buildLog = [line];
+    e.lastBuild = { attempt: e.next++, ok: false };
+  }
+
   // Back to the version before the current one (or the newest older one that is still kept).
   async rollback(project: string): Promise<HostStatus> {
     this.assertProject(project);
@@ -325,7 +343,7 @@ export class HostingController {
       await this.retire(project, was);
       e.lastGood = target!.version;
       // The same files as when it was checked, so what was found then still holds.
-      e.verification = target!.verification ? { attempt: target!.version, at: this.now(), state: target!.verification, checks: [] } : null;
+      e.verification = target!.verification ? { attempt: target!.version, at: this.now(), state: target!.verification, checks: target!.checks ?? [] } : null;
       this.up(e, r.live);
       this.emit(project, "rolled_back", target!.version, `Back to version ${target!.version}.`);
       return this.status(project);
@@ -616,7 +634,7 @@ export class HostingController {
         const v = raw as Record<string, unknown> | null;
         const dir = v && typeof v.dir === "string" ? path.resolve(v.dir) : "";
         if (!v || !Number.isInteger(v.version) || (v.version as number) < 1 || !dir.startsWith(root + path.sep) || !isHostingPlan(v.plan) || !fs.existsSync(dir)) continue;
-        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}), ...(v.byHand === true ? { byHand: true as const } : {}), ...(savedCheck(v.failedCheck) ? { failedCheck: savedCheck(v.failedCheck)! } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 20) } : {}) });
+        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}), ...(v.byHand === true ? { byHand: true as const } : {}), ...(savedChecks(v.checks) ? { checks: savedChecks(v.checks)! } : {}), ...(savedCheck(v.failedCheck) ? { failedCheck: savedCheck(v.failedCheck)! } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 20) } : {}) });
       }
       const c = i.current as Record<string, unknown> | null;
       let live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
@@ -756,6 +774,7 @@ export class HostingController {
     if (v) {
       v.verification = "failed";
       v.failedCheck = { title: "It keeps running", detail: this.redact(project, why) };
+      v.checks = [{ id: "app-running", title: "It keeps running", required: true, status: "failed", detail: this.redact(project, why) }];
     }
     e.verification = { attempt: c.version, at: this.now(), state: "failed", checks: [{ id: "app-running", title: "It keeps running", required: true, status: "failed", detail: why }] };
     this.emit(project, "gave_up", c.version, d.reason);
@@ -884,6 +903,7 @@ export class HostingController {
         if (!r.ok) return this.failed(project, e, v, r, version, r.log ? [...log, SERVER_OUTPUT, ...r.log] : log);
       }
       v.verification = checked.state;
+      v.checks = checked.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) }));
       if (wrong) v.failedCheck = { title: wrong.title, detail: this.redact(project, wrong.detail) };
       e.versions.push(v);
       e.current = r.live;
@@ -904,7 +924,14 @@ export class HostingController {
       return this.status(project);
     } catch (err) {
       // Whatever went wrong, the project is never left half-way in a state.
-      return this.failed(project, e, v, { ok: false, error: err instanceof Error ? err.message : String(err) }, version, log);
+      // A HostingError is written for the person; any other error is only named when its cause is a known one.
+      let error = err instanceof HostingError ? err.message : null;
+      if (error === null) {
+        this.o.onError?.(`deploy ${project} v${version}`, err);
+        const why = safeCause(err);
+        error = why ? `The deploy failed: ${why}` : "Something went wrong on the hosting worker while deploying. Try again.";
+      }
+      return this.failed(project, e, v, { ok: false, error }, version, log);
     }
   }
 
@@ -959,7 +986,16 @@ export class HostingController {
 
   // A docker or file error is a failed start like any other, never a project left half-way.
   private tryLaunch(project: string, e: Entry, v: Version): Promise<Launch> {
-    return this.launch(project, e, v).catch((error: unknown) => notStarted(error instanceof Error ? error.message : String(error)));
+    return this.launch(project, e, v).catch((error: unknown) => {
+      this.o.onError?.(`start ${project} v${v.version}`, error);
+      return notStarted(scrubHost(error instanceof Error ? error.message : String(error)));
+    });
+  }
+
+  // Docker's own words: whole in the worker's log, without the machine's paths and secrets for the person.
+  private refusedByDocker(project: string, v: Version, what: string, stderr: string): Launch {
+    this.o.onError?.(`start ${project} v${v.version}`, new Error(`${what}: ${stderr.trim()}`));
+    return notStarted(`${what}: ${scrubHost(stderr.trim())}`);
   }
 
   // Starts a version and waits until it answers. On failure nothing of it is left behind.
@@ -975,7 +1011,7 @@ export class HostingController {
     }
     if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
       const net = await docker.run(networkArgs(project, this.o.worker));
-      if (net.code !== 0) return notStarted(`Could not create the project's network: ${net.stderr.trim()}`);
+      if (net.code !== 0) return this.refusedByDocker(project, v, "Could not create the project's network", net.stderr);
     }
     const name = containerName(project, v.version);
     await docker.run(["rm", "-f", name]);
@@ -990,7 +1026,7 @@ export class HostingController {
     this.secrets.set(project, own);
     if (this.leaving.has(project)) return { ok: false, error: DELETED };
     const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000, ...(Object.keys(own).length ? { env: own } : {}) });
-    if (run.code !== 0) return notStarted(`Could not start the project: ${run.stderr.trim()}`);
+    if (run.code !== 0) return this.refusedByDocker(project, v, "Could not start the project", run.stderr);
     const ip = (await docker.run(["inspect", name, "--format", `{{(index .NetworkSettings.Networks "${networkName(project)}").IPAddress}}`])).stdout.trim();
     const fail = async (error: string): Promise<Launch> => {
       await docker.run(["rm", "-f", name]);

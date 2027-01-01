@@ -12,6 +12,7 @@ import { supabaseHeaders, type SupabaseAuth } from "../queue";
 import { HostingController, HostingError, type Capacity, type HostStatus, type Usage, type ProjectVerification } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
+import { safeCause } from "./failure";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
 import { workspaceVersionOf, type WorkspaceOpen } from "./workspace-source";
 
@@ -391,7 +392,20 @@ export class HostingService {
       case "deploy": {
         const dir = fs.mkdtempSync(path.join(this.o.workdir, "src-"));
         try {
-          const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
+          let copied: string | void;
+          try {
+            copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
+          } catch (e) {
+            let told = e instanceof HostingError ? e : null;
+            const why = told ? null : safeCause(e);
+            if (why) {
+              this.o.onError?.(`request ${req.id}`, e);
+              told = new HostingError(`The project's files could not be copied, so nothing was deployed: ${why}`);
+            }
+            if (!told) throw e;
+            if (!this.purging.has(key)) c.noteAttempt(key, told.message);
+            throw told;
+          }
           if (this.purging.has(key)) throw new HostingError("The project was deleted.");
           const top = readProject(dir);
           const { manual, acceptChecks } = askedFor(req.manual);

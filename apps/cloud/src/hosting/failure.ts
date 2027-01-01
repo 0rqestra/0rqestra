@@ -37,6 +37,22 @@ const SECRETS: [RegExp, string][] = [
 
 export const scrubSecrets = (line: string): string => SECRETS.reduce((out, [pattern, as]) => out.replace(pattern, as), line);
 
+// The text of an error from this machine (docker's own words), kept for the person: the cause stays, secrets and every path on
+// the worker go. Only the app's own folder inside its container is left as it is.
+export const scrubHost = (text: string): string =>
+  scrubSecrets(text).replace(/(?<![\w./<-])\/(?!\/)[^\s'"`:,;()<>]+/g, (p) => (p === APP_DIR || p.startsWith(`${APP_DIR}/`) ? p : "<path>"));
+
+// What may be said about an error the worker itself hit: only causes known here. An error's own text can hold a path on this
+// machine or a secret, so anything else stays in the worker's log. null: no known cause.
+export function safeCause(e: unknown): string | null {
+  const { message, code } = (e ?? {}) as { message?: unknown; code?: unknown };
+  if (code === "ENOSPC" || code === "EDQUOT") return "the hosting server's disk is full.";
+  if (typeof code === "string" && /^E[A-Z]+$/.test(code)) return `the hosting server could not write or read its files (${code}).`;
+  if (typeof message !== "string") return null;
+  if (message === "fetch failed") return "the file storage could not be reached.";
+  return /^Storage (?:read|list) failed \(\d{3}\)\.$/.test(message) ? message : null;
+}
+
 const relative = (file: string): string => file.replace(/^file:\/\//, "").replace(new RegExp(`^${APP_DIR}/`), "");
 const sentence = (text: string): string => (/[.!?]$/.test(text) ? text : `${text}.`);
 const cut = (text: string): string => (text.length > 220 ? `${text.slice(0, 219)}…` : text);

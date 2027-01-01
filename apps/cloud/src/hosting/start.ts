@@ -126,10 +126,10 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     maxSitesPerUser: config.maxSitesPerUser,
     // The service knows whose each project is, also the ones it takes back after a restart (resume reads them first).
     ownerOf: (key) => service?.ownerOf(key) ?? null,
-    onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`),
+    onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 2_000) : "unknown"}`),
     worker: o.worker,
     ...(o.runtime ? { runtime: o.runtime } : {}),
-    ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker }) } : {}),
+    ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker, onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 2_000) : "unknown"}`) }) } : {}),
     ...(config.idleMinutes > 0 ? { idleStopMs: config.idleMinutes * 60_000 } : {}),
     onEvent: (e) => log(`hosting ${e.project}: ${e.type}${e.version ? ` v${e.version}` : ""}: ${e.detail.replace(/\s+/g, " ").slice(0, 200)}`),
   });

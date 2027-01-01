@@ -78,6 +78,16 @@ describe("where a hosted project's install and build run", () => {
     expect(r.error).toMatch(/The build box could not start: .*no space left/);
   });
 
+  it("keeps the cause when the box cannot start, without the server's paths or secrets, and logs it whole on the worker", async () => {
+    const raw = "bind source path does not exist: /var/lib/orqestra/hosting/padel/v2 token=supersecretvalue";
+    const broken: Docker = { run: (args) => Promise.resolve(args[0] === "run" ? { code: 125, stdout: "", stderr: raw } : { code: 0, stdout: "172.30.0.1\n", stderr: "" }), start: () => { throw new Error("no"); } };
+    const logged: string[] = [];
+    const r = await boxBuilder({ docker: broken, egress: { proxy, port: 3128 }, onError: (_w, e) => logged.push((e as Error).message) })(req([["echo", "x"]]));
+    expect(r.error).toMatch(/^The build box could not start: .*bind source path does not exist: <path> token=\*\*\*/);
+    expect(r.error).not.toMatch(/var\/lib|supersecretvalue/);
+    expect(logged.join()).toContain("/var/lib/orqestra/hosting/padel/v2");
+  });
+
   it("is what the controller builds with, when it has one, and a failed build leaves the running version alone", async () => {
     const seen: BuildRequest[] = [];
     let ok = true;

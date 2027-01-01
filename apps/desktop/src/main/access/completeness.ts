@@ -61,6 +61,21 @@ function pageFiles(content: string): string[] {
   return [...new Set(out)].filter(Boolean);
 }
 
+const MANIFEST = /(?:^|\/)package\.json$/i;
+
+// The files a package.json runs: its main file, and what its start script gives to node.
+function manifestFiles(content: string): string[] {
+  let pkg: { main?: unknown; scripts?: { start?: unknown } } | null;
+  try {
+    pkg = JSON.parse(content) as typeof pkg;
+  } catch {
+    return [];
+  }
+  const start = typeof pkg?.scripts?.start === "string" ? pkg.scripts.start : "";
+  const run = start.split(/&&|;|\|\|/).map((part) => /^\s*(?:[A-Za-z_]\w*=\S*\s+)*node\s+(?:--?[\w-]+(?:=\S+)?\s+)*["']?([^\s"'-][^\s"']*)/.exec(part)?.[1]);
+  return [...new Set([pkg?.main, ...run].filter((x): x is string => typeof x === "string" && x !== "" && !x.startsWith("/")))];
+}
+
 // Loaded inside a try block: it may be missing on purpose.
 const optional = (content: string, spec: string) =>
   new RegExp(`\\btry\\s*\\{[^{}]*\\b(?:require|import)\\s*\\(\\s*["']${spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(content);
@@ -91,8 +106,9 @@ export function missingFiles(o: {
   };
   for (const file of o.selected) {
     const page = PAGE.test(file.path);
-    if (!page && !isCode(file.path)) continue;
-    const specs = page ? pageFiles(file.content) : importSpecifiers(file.content).filter(isRelative);
+    const manifest = MANIFEST.test(file.path);
+    if (!page && !manifest && !isCode(file.path)) continue;
+    const specs = page ? pageFiles(file.content) : manifest ? manifestFiles(file.content) : importSpecifiers(file.content).filter(isRelative);
     let earlier: Set<string> | null = null;
     for (const spec of specs) {
       const wanted = page ? spec : clean(spec);
@@ -107,11 +123,13 @@ export function missingFiles(o: {
       }
       const elsewhere = find(known);
       if (elsewhere) {
+        // What a package.json runs may be built from its sources: only a file an agent delivered is waited for.
+        if (manifest && !o.origin(elsewhere)) continue;
         add(file.path, elsewhere, o.origin(elsewhere) ?? { path: elsewhere, state: "team", here: false, runId: null, agent: null, reason: null }, false);
         continue;
       }
       // Nobody has it: a page may ask for a route of its server, an import may be optional, and what was missing before is not this change's.
-      if (page || optional(file.content, spec)) continue;
+      if (page || manifest || optional(file.content, spec)) continue;
       earlier ??= new Set(importSpecifiers(o.before(file.path) ?? ""));
       const name = named(file.path, wanted);
       if (name && !earlier.has(spec)) add(file.path, name, null, false);

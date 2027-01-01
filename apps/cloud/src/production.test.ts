@@ -89,6 +89,71 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("never leaves a listed file out of a run, and starts over when one is removed meanwhile", async () => {
+    const s = fakeStorage();
+    let broken = true;
+    const fetch = (async (input: string | URL, init: RequestInit = {}) => {
+      const url = String(input);
+      if ((init.method ?? "GET") === "GET" && url.endsWith("/b.txt")) {
+        if (broken) return new Response("{}", { status: 400 });
+        s.objects.delete(`${USER}/p1/b.txt`);
+      }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch }));
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("a"));
+    s.objects.set(`${USER}/p1/b.txt`, Buffer.from("b"));
+    await expect(files.pull(USER, "p1", tmp(), "run-3")).rejects.toThrow(/b\.txt could not be read/);
+    broken = false;
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-4");
+    expect(fs.readdirSync(work)).toEqual(["a.txt"]);
+    expect(Object.keys(JSON.parse(s.objects.get("_runs/run-4/base.json")!.toString()))).toEqual(["a.txt"]);
+  });
+
+  it("keeps an earlier conflict copy, and never writes over a file it cannot read", async () => {
+    const s = fakeStorage();
+    let unreadable = "";
+    const fetch = (async (input: string | URL, init: RequestInit = {}) =>
+      unreadable && (init.method ?? "GET") === "GET" && String(input).endsWith(unreadable) ? new Response("{}", { status: 400 }) : s.fetch(input, init)) as typeof globalThis.fetch;
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch }));
+    s.objects.set(`${USER}/p1/mine.txt`, Buffer.from("base"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-5");
+    write(work, "mine.txt", "run");
+    write(work, "new.txt", "run's new");
+    s.objects.set(`${USER}/p1/mine.txt`, Buffer.from("person"));
+    s.objects.set(`${USER}/p1/mine.txt.from-cloud`, Buffer.from("an earlier copy, edited"));
+    s.objects.set(`${USER}/p1/new.txt`, Buffer.from("person's new"));
+    unreadable = "/new.txt";
+    const out = await files.publish(USER, "p1", work, "run-5");
+    expect(out.conflicts).toEqual(["mine.txt", "new.txt"]);
+    expect(s.objects.get(`${USER}/p1/new.txt`)!.toString()).toBe("person's new");
+    expect(s.objects.get(`${USER}/p1/mine.txt.from-cloud`)!.toString()).toBe("an earlier copy, edited");
+    expect(s.objects.get(`${USER}/p1/mine.txt.from-cloud-2`)!.toString()).toBe("run");
+    // Publishing again makes no third copy.
+    await files.publish(USER, "p1", work, "run-5");
+    expect(s.objects.has(`${USER}/p1/mine.txt.from-cloud-3`)).toBe(false);
+  });
+
+  it("never publishes a file that holds secrets, and leaves the person's own untouched", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    s.objects.set(`${USER}/p1/.env`, Buffer.from("person"));
+    s.objects.set(`${USER}/p1/server.pem`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-6");
+    write(work, ".env", "changed by a command");
+    fs.rmSync(path.join(work, "server.pem"));
+    write(work, "api/.env", "made by a command");
+    write(work, ".env.example", "KEY=");
+    const out = await files.publish(USER, "p1", work, "run-6");
+    expect(out).toEqual({ written: [".env.example"], deleted: [], conflicts: [] });
+    expect(s.objects.get(`${USER}/p1/.env`)!.toString()).toBe("person");
+    expect(s.objects.has(`${USER}/p1/server.pem`)).toBe(true);
+    expect(s.objects.has(`${USER}/p1/api/.env`)).toBe(false);
+  });
+
   it("never writes outside the run's folder, whatever names are in storage", async () => {
     const s = fakeStorage();
     const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));

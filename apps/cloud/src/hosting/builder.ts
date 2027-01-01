@@ -9,6 +9,7 @@ import type { IptablesRun } from "../firewall";
 import { clampLimits as clampRunLimits, type CloudLimits } from "../limits";
 import type { RegistryMirror } from "../registry-mirror";
 import { RunBox } from "../run-box";
+import { scrubHost } from "./failure";
 import type { HostLimits } from "./host-box";
 
 export interface BuildRequest {
@@ -47,6 +48,8 @@ export interface BoxBuilderOptions {
   // The worker's id, so a container this worker leaves behind can be found and removed.
   owner?: string;
   needsNetwork?: (step: string[]) => boolean;
+  // The whole error, for the worker's own log.
+  onError?: (what: string, error: unknown) => void;
 }
 
 export function boxBuilder(o: BoxBuilderOptions): Builder {
@@ -67,7 +70,8 @@ export function boxBuilder(o: BoxBuilderOptions): Builder {
       try {
         await box.start();
       } catch (e) {
-        return { ok: false, error: `The build box could not start: ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`, log };
+        o.onError?.(`build box ${runId}`, e);
+        return { ok: false, error: `The build box could not start: ${e instanceof Error ? scrubHost(e.message).slice(0, 200) : "unknown"}`, log };
       }
       const run = box.runner();
       for (const step of req.steps) {

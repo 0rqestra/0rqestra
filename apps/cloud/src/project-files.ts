@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
+import { isSecretPath, TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
 
 // Where a person's project files live, and the checkpoints of a run in progress. The prototype keeps both in folders
 // on the worker (LocalProjectFiles); in production the project is the person's managed workspace in Supabase Storage
@@ -25,6 +25,21 @@ export interface ProjectFiles {
   // Saves the run's work to the project: what the run changed, added or deleted since its base. A file the person
   // changed in the meantime is kept, and the run's version is saved next to it (conflicts).
   publish(userId: string, projectId: string, from: string, runId: string): Promise<Published>;
+}
+
+// Thrown when the project's files cannot be copied as one whole set. Its message is shown to the person: it names files of the
+// project only, never a path on the worker.
+export class StorageCopyError extends Error {}
+
+// Where the run's version of a file the person changed is kept: `<file>.from-cloud`, or the next free number, so an earlier copy
+// (which the person may have edited) is never written over. null: this very version is kept already.
+export async function conflictCopy(rel: string, mine: string, hashAt: (name: string) => Promise<string | null | undefined>): Promise<string | null> {
+  for (let n = 1; ; n++) {
+    const name = `${rel}.from-cloud${n === 1 ? "" : `-${n}`}`;
+    const there = await hashAt(name);
+    if (there === undefined) return name;
+    if (there === mine) return null;
+  }
 }
 
 export interface Published {
@@ -223,11 +238,13 @@ export class LocalProjectFiles implements ProjectFiles {
     for (const rel of now.keys()) {
       const mine = hashOf(path.join(from, rel));
       const was = base[rel] ?? null;
-      if (mine === was) continue;
+      // A file that may hold secrets is the person's alone: agents may not write one, and one a command made or changed is not saved.
+      if (mine === was || isSecretPath(rel)) continue;
       const theirs = hashOf(path.join(dst, rel));
       if (theirs === mine) continue;
       if (theirs !== was) {
-        copyFile(path.join(from, rel), path.join(dst, `${rel}.from-cloud`));
+        const copy = await conflictCopy(rel, mine!, async (name) => (fs.existsSync(path.join(dst, name)) ? hashOf(path.join(dst, name)) : undefined));
+        if (copy) copyFile(path.join(from, rel), path.join(dst, copy));
         out.conflicts.push(rel);
         continue;
       }
@@ -235,7 +252,7 @@ export class LocalProjectFiles implements ProjectFiles {
       out.written.push(rel);
     }
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel)) continue;
+      if (now.has(rel) || isSecretPath(rel)) continue;
       const target = path.join(dst, rel);
       const theirs = hashOf(target);
       if (theirs === null) continue;
