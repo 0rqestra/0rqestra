@@ -15,6 +15,13 @@ function write(rel: string, content: string) {
 }
 
 describe("products", () => {
+  it("says how an app runs, from its orqestra.json first", () => {
+    write("game/package.json", JSON.stringify({ name: "racer", scripts: { dev: "vite", start: "vite preview" } }));
+    write("game/orqestra.json", JSON.stringify({ build: "npm run build", start: "npm run start", port: 3000 }));
+    const [game] = findProducts(dir);
+    expect(game).toMatchObject({ kind: "app", run: { how: "server", script: "start", source: "orqestra.json" } });
+  });
+
   it("finds no product in an empty folder", () => {
     expect(findProducts(dir)).toEqual([]);
   });

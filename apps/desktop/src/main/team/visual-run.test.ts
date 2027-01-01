@@ -141,3 +141,92 @@ describe("a run that looks at its finished product", () => {
     expect(finished.summary).toContain("1 problem the visual check of Plant shop found waits for a fix");
   });
 });
+
+// Any product type: the plan's products (or none), what the builder writes, and what the capture gives back.
+async function runWith(input: { products?: unknown[]; deliverables: string[]; files: (n: number) => Record<string, string>; capture: (request: CaptureRequest, n: number) => Awaited<ReturnType<import("./visual-check.js").CaptureProduct>> }) {
+  const answer = (n: number) => `${Object.entries(input.files(n)).map(([p, c]) => `<orqestra-file path="${p}">\n${c}\n</orqestra-file>`).join("\n")}\n<orqestra-brief>{"summary": "Built.", "verified": [], "unresolved": []}</orqestra-brief>`;
+  const codex = new Tool("codex", false, (_r, n) => answer(n));
+  const claude = new Tool("claude", true, () => verdict([]));
+  const captures: CaptureRequest[] = [];
+  const events: TeamEvent[] = [];
+  const p = parsePlan({
+    goal: "A racing game",
+    ...(input.products ? { products: input.products } : {}),
+    tasks: [{ id: "t1", title: "Build it", role: "Builder", goal: "Build it.", dependsOn: [], deliverables: input.deliverables, ...(input.products ? { product: (input.products[0] as { id: string }).id } : {}), handoff: { acceptance: ["It runs"] } }],
+  }, ["Builder", "Reviewer"]);
+  await new TeamRun({
+    plan: p, agents: [builder, reviewer], adapters: { claude, codex }, workspace, cwd: workspace, projectId: "proj1", emit: (e) => events.push(e),
+    captureProduct: async (request) => { captures.push(request); return input.capture(request, captures.length); },
+  }).start();
+  const finished = events.find((e) => e.type === "run-finished") as Extract<TeamEvent, { type: "run-finished" }>;
+  const visual = events.filter((e): e is Extract<TeamEvent, { type: "visual" }> => e.type === "visual");
+  return { codex, claude, captures, finished, visual };
+}
+
+const picture = (name: string) => { const file = path.join(dir, `${name}.png`); fs.writeFileSync(file, PNG); return { id: name.padEnd(24, "0"), name: `${name}.png`, kind: "image" as const, mediaType: "image/png", size: PNG.length, path: file }; };
+const GAME = {
+  "game/package.json": JSON.stringify({ scripts: { build: "vite build", start: "vite build && vite preview --host 0.0.0.0 --port 3000" }, dependencies: { three: "^0.170.0", vite: "^6.0.0" } }),
+  "game/orqestra.json": JSON.stringify({ install: "npm install", build: "npm run build", start: "npm run start", port: 3000 }),
+  "game/index.html": "<canvas id=c></canvas><script type=module src=./main.js></script>",
+};
+
+describe("a run that starts its app to look at it", () => {
+  it("starts an app through the sandbox by its declared script and gives the probe's facts to the reviewer", async () => {
+    const probe = { blank: false, canvas: true, fps: 57, changedWithoutInput: 0, changedAfterInput: 0.3, respondsToInput: true, actions: ["pressed Enter and Space"], errorsAfterInput: [], frames: ["after-keys.jpg"] };
+    const { captures, claude, visual, finished } = await runWith({
+      products: [{ id: "game", name: "Racer", folder: "game", run: { install: "npm install", build: "npm run build", start: "npm run start", port: 3000 } }],
+      deliverables: Object.keys(GAME), files: () => GAME,
+      capture: () => ({ shots: [picture("desktop"), picture("after-keys")], consoleErrors: [], failedRequests: [], probe }),
+    });
+    expect(captures).toHaveLength(1);
+    expect(captures[0]).toMatchObject({ kind: "app", folder: "game", script: "start", projectId: "proj1", productId: "game", probe: true });
+    const look = claude.requests.filter(isVisual)[0]!;
+    expect(look.text).toContain("started this product in its locked sandbox with npm run start");
+    expect(look.text).toContain("about 57 frames per second");
+    expect(look.text.indexOf("about 57 frames")).toBeLessThan(look.text.indexOf("Give your review now"));
+    expect(visual.map((v) => v.state)).toEqual(["checking", "approved"]);
+    expect(finished.status).toBe("done");
+  });
+
+  it("sends an app that did not start back to its builder, without asking the reviewer", async () => {
+    const { codex, claude, captures, visual } = await runWith({
+      products: [{ id: "game", name: "Racer", folder: "game" }],
+      deliverables: [...Object.keys(GAME), "game/main.js"], files: (n) => ({ ...GAME, "game/main.js": `import * as THREE from "three"; // v${n}` }),
+      capture: (_r, n) => (n === 1 ? { shots: [], consoleErrors: [], failedRequests: [], startFailure: "The app stopped while starting.\nError: Cannot find module 'three'" } : { shots: [picture("desktop")], consoleErrors: [], failedRequests: [] }),
+    });
+    expect(captures).toHaveLength(2);
+    expect(codex.requests[1]!.text).toContain("did not start");
+    expect(codex.requests[1]!.text).toContain("Cannot find module 'three'");
+    expect(claude.requests.filter(isVisual)).toHaveLength(1);
+    expect(visual.map((v) => v.state)).toEqual(["checking", "fixing", "checking", "approved"]);
+  });
+
+  it("says plainly when the sandbox cannot start it", async () => {
+    const { visual, finished } = await runWith({
+      products: [{ id: "game", name: "Racer", folder: "game" }],
+      deliverables: Object.keys(GAME), files: () => GAME,
+      capture: () => ({ shots: [], consoleErrors: [], failedRequests: [], unavailable: "the app is started in a locked Docker container to look at it, and docker is not installed." }),
+    });
+    expect(visual.at(-1)).toMatchObject({ state: "skipped", note: expect.stringContaining("docker is not installed") });
+    expect(finished.summary).toContain("Not checked visually (Racer)");
+  });
+
+  it("looks for the product in the folder when the plan names none", async () => {
+    const { captures, visual } = await runWith({
+      deliverables: ["index.html"], files: () => ({ "index.html": "<h1>Hi</h1>" }),
+      capture: () => ({ shots: [picture("desktop")], consoleErrors: [], failedRequests: [] }),
+    });
+    expect(captures[0]).toMatchObject({ kind: "web", entry: "index.html" });
+    expect(visual.at(-1)!.state).toBe("approved");
+  });
+
+  it("says so when there is nothing to look at", async () => {
+    const { captures, visual, finished } = await runWith({
+      deliverables: ["src/util.ts"], files: () => ({ "src/util.ts": "export const x = 1;" }),
+      capture: () => null,
+    });
+    expect(captures).toHaveLength(0);
+    expect(visual).toEqual([expect.objectContaining({ productId: "_run", state: "skipped", note: expect.stringContaining("the plan names no product") })]);
+    expect(finished.summary).toContain("Not checked visually");
+  });
+});

@@ -64,7 +64,7 @@ describe("the project's floor (projectNeed)", () => {
     expect(projectNeed(saas).reasons.length).toBeGreaterThan(0);
     expect(projectNeed({ goal: "Fix the typo in the heading", tasks: [part("t", "Fix the typo", "index.html")] }).need).not.toBe("strong");
     // The person's ambition, when the plan carries it, counts with the goal.
-    expect(projectNeed({ goal: "Pages", brief: { vision: "", quality: ["x"], notAsked: [], ambition: "Build a world-class portfolio website" } as NonNullable<Plan["brief"]>, tasks: [part("t", "Page", "index.html")] }).need).toBe("strong");
+    expect(projectNeed({ goal: "Pages", brief: { vision: "", quality: ["x"], notAsked: [], ambition: { words: ["Build a world-class portfolio website"], level: "comparable to a polished commercial product of its kind" } } as NonNullable<Plan["brief"]>, tasks: [part("t", "Page", "index.html")] }).need).toBe("strong");
   });
 
   it("puts every core task of a game and of a SaaS dashboard on a strong model at least high, in balanced, economy and automatic", () => {

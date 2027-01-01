@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseReview } from "./prompts.js";
 import type { PlanTask } from "./plan.js";
-import { productSignature, SKIP_APP, SKIP_BINARY_DOCUMENT, SKIP_NO_PAGE, shotsFor, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, type VisualTarget } from "./visual-check.js";
+import { probeFacts, productSignature, SKIP_BINARY_DOCUMENT, SKIP_NO_PAGE, shotsFor, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, withProbeFacts, type VisualTarget } from "./visual-check.js";
 
 describe("which products are looked at", () => {
   const files: Record<string, string> = {
@@ -17,7 +17,7 @@ describe("which products are looked at", () => {
   };
   const read = (rel: string) => files[rel] ?? null;
 
-  it("takes web pages and Markdown documents the run wrote, and says why it skips the rest", () => {
+  it("takes web pages, apps and Markdown documents the run wrote, and says why it skips the rest", () => {
     const { targets, skipped } = visualTargets([
       { id: "shop", name: "Shop", folder: "shop" },
       { id: "game", name: "Game", folder: "game" },
@@ -30,13 +30,38 @@ describe("which products are looked at", () => {
     expect(targets).toEqual([
       { id: "shop", name: "Shop", folder: "shop", entry: "shop/index.html", kind: "web", interactive: false },
       { id: "game", name: "Game", folder: "game", entry: "game/index.html", kind: "web", interactive: true },
+      // An app with a dev script is started in the sandbox now, no longer skipped.
+      { id: "app", name: "App", folder: "app", entry: "app/package.json", kind: "app", interactive: true, script: "dev", how: "package.json has a dev script (no start script)." },
       { id: "report", name: "Report", folder: "report", entry: "report/report.md", kind: "document", interactive: false },
     ]);
     expect(skipped).toEqual([
-      { id: "app", name: "App", reason: SKIP_APP },
       { id: "pdf", name: "Paper", reason: SKIP_BINARY_DOCUMENT },
       { id: "empty", name: "Empty", reason: SKIP_NO_PAGE },
     ]);
+  });
+
+  it("follows how the product says it runs: orqestra.json, the plan's run, a built folder, or what is missing", () => {
+    const tree: Record<string, string> = {
+      "racer/orqestra.json": JSON.stringify({ install: "npm install", build: "npm run build", start: "npm run start", port: 3000 }),
+      "racer/package.json": JSON.stringify({ scripts: { build: "vite build", start: "vite build && vite preview --host 0.0.0.0 --port 3000", dev: "vite" } }),
+      "racer/index.html": "<canvas></canvas>",
+      "site/package.json": JSON.stringify({ scripts: { build: "vite build" } }),
+      "site/dist/index.html": "<h1>Built</h1>",
+      "lib/package.json": JSON.stringify({ scripts: { test: "vitest" } }),
+      "api/package.json": JSON.stringify({ scripts: { serve: "node server.js" } }),
+    };
+    const { targets, skipped } = visualTargets([
+      { id: "racer", name: "Racer", folder: "racer" },
+      { id: "site", name: "Site", folder: "site" },
+      { id: "lib", name: "Lib", folder: "lib" },
+      { id: "api", name: "Api", folder: "api", run: { start: "npm run serve" } },
+    ], ["racer/src/main.js", "site/src/main.js", "lib/index.js", "api/server.js"], (rel) => tree[rel] ?? null);
+    expect(targets).toEqual([
+      expect.objectContaining({ id: "racer", kind: "app", script: "start", how: "orqestra.json starts it with npm run start." }),
+      expect.objectContaining({ id: "site", kind: "web", entry: "site/dist/index.html", root: "site/dist" }),
+      expect.objectContaining({ id: "api", kind: "app", script: "serve", how: expect.stringContaining("plan starts it") }),
+    ]);
+    expect(skipped).toEqual([{ id: "lib", name: "Lib", reason: expect.stringContaining("package.json has no start, dev or build script") }]);
   });
 
   it("takes a page at the project's root", () => {
@@ -114,5 +139,28 @@ describe("the visual review", () => {
     fs.writeFileSync(path.join(workspace, "shop", "index.html"), "<p>b</p>");
     expect(productSignature(workspace, "shop")).not.toBe(first);
     fs.rmSync(workspace, { recursive: true, force: true });
+  });
+});
+
+describe("what the app measured, for the reviewer", () => {
+  const app: VisualTarget = { id: "racer", name: "Racer", folder: "racer", entry: "racer/package.json", kind: "app", interactive: true, script: "start", how: "orqestra.json starts it with npm run start." };
+  const probe = { blank: false, canvas: true, fps: 58.6, changedWithoutInput: 0.01, changedAfterInput: 0.2, respondsToInput: true, actions: ["pressed Enter and Space", 'clicked the button "Start"'], errorsAfterInput: ["Uncaught TypeError: car is undefined"], frames: ["after-click.jpg", "after-keys.jpg"] };
+
+  it("says how the app was started and what the probe found, in plain words", () => {
+    const facts = probeFacts(app, { probe })!;
+    expect(facts).toContain("started this product in its locked sandbox with npm run start");
+    expect(facts).toContain("about 59 frames per second");
+    expect(facts).toContain('clicked the button "Start"');
+    expect(facts).toContain("it reacts to keys or the click");
+    expect(facts).toContain("after-click.jpg, after-keys.jpg");
+    expect(facts).toContain("car is undefined");
+    expect(probeFacts({ ...app, kind: "web", script: undefined, how: undefined } as unknown as VisualTarget, { probe: { ...probe, blank: true, respondsToInput: false } })).toContain("one flat colour");
+    expect(probeFacts({ id: "p", name: "P", folder: "", entry: "index.html", kind: "web", interactive: false }, {})).toBeNull();
+  });
+
+  it("puts the facts before the request to answer", () => {
+    const parts = withProbeFacts({ stable: "s", text: "Goal\n\nPictures\n\nGive your review now." }, "FACTS");
+    expect(parts.text).toBe("Goal\n\nPictures\n\nFACTS\n\nGive your review now.");
+    expect(withProbeFacts({ stable: "s", text: "x" }, null).text).toBe("x");
   });
 });

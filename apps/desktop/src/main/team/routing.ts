@@ -64,10 +64,12 @@ export function isTrivialTask(task: RoutingTaskShape): boolean {
 // build's tasks are terse ("AI opponents", one file, one check) and judged alone score as trivial; this floor keeps
 // each core task at the strength of the product it is part of.
 export type ProjectNeed = Pick<RouteAssessment, "need" | "score" | "reasons">;
-export function projectNeed(plan: Pick<Plan, "goal" | "tasks"> & Partial<Pick<Plan, "brief">>, request?: string): ProjectNeed {
+export function projectNeed(plan: Pick<Plan, "goal" | "tasks"> & Partial<Pick<Plan, "brief" | "request">>, request?: string): ProjectNeed {
   const brief = plan.brief;
-  const ambition = (brief as { ambition?: unknown } | undefined)?.ambition;
-  const text = [request, plan.goal, brief?.vision, ...(brief?.quality ?? []), typeof ambition === "string" ? ambition : null].filter((t): t is string => Boolean(t && t.trim())).join("\n");
+  // The ambition is the person's own words ({ words, level } in the brief); an older plan may carry it as one text.
+  const raw = (brief as { ambition?: unknown } | undefined)?.ambition;
+  const ambition = typeof raw === "string" ? raw : raw && typeof raw === "object" && Array.isArray((raw as { words?: unknown }).words) ? ((raw as { words: unknown[] }).words.filter((w) => typeof w === "string") as string[]).join("\n") : null;
+  const text = [request ?? plan.request, plan.goal, brief?.vision, ...(brief?.quality ?? []), ambition].filter((t): t is string => Boolean(t && t.trim())).join("\n");
   const built = plan.tasks.filter((t) => !t.open && t.deliverables.some((f) => !isTrivialFile(f)));
   const files = new Set(built.flatMap((t) => t.deliverables.filter((f) => !isTrivialFile(f)).map((f) => f.toLowerCase())));
   let a = shared.assess({ surface: "team", text, deliverables: files.size });

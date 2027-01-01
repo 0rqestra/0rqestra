@@ -53,7 +53,8 @@ import { refusedText, TOOL_CHECKS_NOTE, toolReviewParts, toolSummary, toolWorker
 // Tool mode: the folder a request runs in (the agent's own copy of the project), and whether it continues the agent's
 // conversation there (the lead builder's persistent copy).
 type ToolCall = { folder: string; session?: boolean };
-import { productSignature, shotsFor, VISUAL_ROUNDS, visualFindings, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, type CaptureProduct, type VisualOutcome, type VisualState } from "./visual-check";
+import { NO_PRODUCT, probeFacts, productSignature, shotsFor, startFindings, VISUAL_ROUNDS, visualFindings, visualOwners, visualReviewer, visualReviewParts, visualSummary, visualTargets, withProbeFacts, type CaptureProduct, type VisualOutcome, type VisualState } from "./visual-check";
+import { findProducts } from "../preview/products";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult, missingFiles } from "./mission";
 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
@@ -4136,18 +4137,32 @@ The user answered: ${q.answer}`);
   private async checkVisual(): Promise<boolean> {
     const capture = this.o.captureProduct;
     const { plan, workspace } = this.o;
-    if (!capture || !this.active_ || !plan.products?.length) return false;
+    if (!capture || !this.active_) return false;
     const written = [...this.written.values()].map((w) => w.path);
     const read = (rel: string) => readFiles(workspace, [rel], 400_000).find((f) => f.path.toLowerCase() === rel.toLowerCase())?.content ?? null;
-    const { targets, skipped } = visualTargets(plan.products, written, read);
+    // A plan that names no product: the pages and apps the run wrote are looked for in the folder as the preview finds them
+    // (preview/products.ts). Documents are products only when the plan names them (notes a code run updates are not).
+    let products = plan.products ?? [];
+    if (!products.length) {
+      try { products = findProducts(workspace).filter((p) => p.kind !== "document").map((p) => ({ id: p.id, name: p.name, folder: p.folder })); } catch { products = []; }
+    }
+    const { targets, skipped } = visualTargets(products, written, read);
+    // Never silent: a run with nothing to look at says so once, with why.
+    if (!targets.length && !skipped.length) {
+      if (!this.visual.has(NO_PRODUCT)) this.noteVisual({ id: NO_PRODUCT, name: "the product", state: "skipped", rounds: 0, fixed: 0, problems: [], note: plan.products?.length ? "the run changed none of the files of the products the plan names" : "the plan names no product, and the run wrote no page, app or document the app can show", retry: true });
+      return false;
+    }
     for (const s of skipped) if (!this.visual.has(s.id)) this.noteVisual({ id: s.id, name: s.name, state: "skipped", rounds: 0, fixed: 0, problems: [], note: s.reason });
     const filesOf = (id: string) => this.outputs.get(id)?.files ?? [];
     const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "");
     const due = targets.filter((t) => {
       const v = this.visual.get(t.id);
       if (v && (v.state === "approved" || v.state === "reported" || (v.state === "skipped" && !v.retry))) return false;
-      // A product with a part that did not finish is not looked at (that part's own problem is reported).
-      return visualOwners(t, plan.tasks, this.writerOf, filesOf, []).every(finished);
+      // A product with a part that did not finish is not looked at (that part's own problem is reported), and says so; it is
+      // looked at when the part finishes later.
+      if (visualOwners(t, plan.tasks, this.writerOf, filesOf, []).every(finished)) return true;
+      if (!v) this.noteVisual({ id: t.id, name: t.name, state: "skipped", rounds: 0, fixed: 0, problems: [], note: "a part of it did not finish, so it was not looked at", retry: true });
+      return false;
     });
     if (!due.length) return false;
     const reviewer = visualReviewer(this.team(), (a) => Boolean(adapterOf(this.o.adapters, a.tool).takesImages), (a) => a.ready !== false && !this.exhausted.has(a.tool));
@@ -4173,43 +4188,55 @@ The user answered: ${q.answer}`);
       let shot: Awaited<ReturnType<CaptureProduct>> = null;
       let why = "";
       try {
-        shot = await capture({ workspace, folder: t.folder, entry: t.entry, kind: t.kind, shots: shotsFor(t) });
+        // An app is started in the sandbox by its script (capture.ts), a built page is served from its build folder, and a
+        // page that moves is exercised after its pictures (the interaction probe).
+        shot = await capture({ workspace, folder: t.root ?? t.folder, entry: t.entry, kind: t.kind, shots: shotsFor(t), productId: t.id, probe: t.interactive, ...(this.o.projectId ? { projectId: this.o.projectId } : {}), ...(t.script ? { script: t.script } : {}) });
       } catch (error) {
         why = (error as Error).message;
       }
       if (this.stopped) return false;
-      if (!shot?.shots.length) {
+      if (shot?.unavailable) {
+        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: shot.unavailable.slice(0, 300), retry: true });
+        continue;
+      }
+      // An app that did not install or start is the product's problem: it goes back to its authors like a finding.
+      const startFailure = shot?.startFailure ?? null;
+      if (!startFailure && !shot?.shots.length) {
         this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: `the app could not show it${why ? ` (${why.slice(0, 200)})` : ""}` });
         continue;
       }
-      const parts = visualReviewParts({ plan, target: t, shots: shot.shots, consoleErrors: shot.consoleErrors, failedRequests: shot.failedRequests, round, earlier: carried.earlier });
-      let text: string;
-      try {
-        text = await this.ask(reviewer, parts, { taskId: anchor, kind: "review", attempt: round + 1, pictures: shot.shots });
-      } catch (error) {
-        if (error instanceof Stopped) return false;
-        const message = (error as Error).message;
-        if (error instanceof ProviderFailure && error.reason === "usage_limit" && !error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
-        const note = RESOURCE_LIMIT.test(message) ? "the budget was used up before it could be looked at" : `${reviewer.name} could not look at it (${message.slice(0, 200)})`;
-        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note });
-        continue;
-      }
-      const review = parseReview(text);
-      if (review.approved) {
-        this.noteVisual({ id: t.id, name: t.name, state: "approved", problems: [], ...carried });
-        continue;
-      }
-      if (!review.readable) {
-        this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: `${reviewer.name}'s answer could not be read` });
-        continue;
+      let problems: string[] = startFailure ? [`It did not start in the app's sandbox (npm run ${t.script ?? "start"}): ${startFailure.slice(0, 1200)}`] : [];
+      if (!startFailure && shot) {
+        const parts = withProbeFacts(visualReviewParts({ plan, target: t, shots: shot.shots, consoleErrors: shot.consoleErrors, failedRequests: shot.failedRequests, round, earlier: carried.earlier, probe: shot.probe ?? null }), probeFacts(t, shot));
+        let text: string;
+        try {
+          text = await this.ask(reviewer, parts, { taskId: anchor, kind: "review", attempt: round + 1, pictures: shot.shots });
+        } catch (error) {
+          if (error instanceof Stopped) return false;
+          const message = (error as Error).message;
+          if (error instanceof ProviderFailure && error.reason === "usage_limit" && !error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+          const note = RESOURCE_LIMIT.test(message) ? "the budget was used up before it could be looked at" : `${reviewer.name} could not look at it (${message.slice(0, 200)})`;
+          this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note });
+          continue;
+        }
+        const parsed = parseReview(text);
+        if (parsed.approved) {
+          this.noteVisual({ id: t.id, name: t.name, state: "approved", problems: [], ...carried });
+          continue;
+        }
+        if (!parsed.readable) {
+          this.noteVisual({ id: t.id, name: t.name, state: "skipped", problems: [], ...carried, note: `${reviewer.name}'s answer could not be read` });
+          continue;
+        }
+        problems = parsed.problems;
       }
       if (round >= VISUAL_ROUNDS) {
-        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems: review.problems, ...carried });
+        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems, ...carried });
         continue;
       }
-      const fix = visualOwners(t, plan.tasks, this.writerOf, filesOf, review.problems).filter(finished);
-      const findings = visualFindings(reviewer.name, t, review.problems);
-      const next = { id: t.id, name: t.name, state: "fixing" as const, problems: review.problems, rounds: round + 1, fixed: carried.fixed + review.problems.length, earlier: review.problems, seen: signature };
+      const fix = visualOwners(t, plan.tasks, this.writerOf, filesOf, problems).filter(finished);
+      const findings = startFailure ? startFindings(t, startFailure) : visualFindings(reviewer.name, t, problems);
+      const next = { id: t.id, name: t.name, state: "fixing" as const, problems, rounds: round + 1, fixed: carried.fixed + problems.length, earlier: problems, seen: signature };
       if (this.outOfBudget()) {
         // The fix waits for more budget: a resume makes it (the findings are kept with each task).
         for (const id of fix) this.holdForBudget(plan.tasks.find((x) => x.id === id)!, findings);
@@ -4217,7 +4244,7 @@ The user answered: ${q.answer}`);
         continue;
       }
       if (!this.sendVisual(fix, findings)) {
-        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems: review.problems, ...carried });
+        this.noteVisual({ id: t.id, name: t.name, state: "reported", problems, ...carried });
         continue;
       }
       this.noteVisual(next);
