@@ -1,6 +1,7 @@
-import { COMPACT_PLAN_FORMAT, COMPACT_PLAN_RULES, teamSection } from "../providers/history";
+import { COMPACT_PLAN_FORMAT, COMPACT_PLAN_RULES, teamSection, toolPlanRules } from "../providers/history";
 import type { TeamMember } from "../providers/types";
 import { instructionsText, joinPrompt, requestText, type AgentRef, type PromptParts } from "./prompts";
+import type { WorkMode } from "./work-mode";
 
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
@@ -39,14 +40,18 @@ export const SPEC_FIRST_RULE = [
   "receives it and must follow it exactly.",
 ].join(" ");
 
-export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null): string {
-  return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft, request));
+export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null, workMode: WorkMode | null = null): string {
+  return joinPrompt(plannerPromptParts(brief, planner, team, existing, teamNow, usageLeft, request, workMode));
 }
 
 // In two parts for the provider's prompt cache (prompts.ts PromptParts): the Planner's fixed rules and plan format first,
 // then this request's brief, files and team.
 // request: the person's own messages (plan.ts parseRequest), so the brief's "ambition" quotes them, not the Manager's retelling.
-export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null): PromptParts {
+// workMode: agent tools are on and the work mode is decided (work-mode.ts): the rules for agents with tools, in its shape
+// (providers/history.ts toolPlanRules). Null or "team": the rules for agents that answer in text, as before.
+export const TOOL_PLANNER_NOTE = "You cannot run tools or commands yourself; the agents who build can (files, a terminal, packages), so plan work they build, run and check.";
+export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null, request: string | null = null, workMode: WorkMode | null = null): PromptParts {
+  const tools = workMode === "lead" || workMode === "lead_specialists";
   const stable = [
     "You are the Planner in a team of AI agents led by a Manager in the app Orqestra.",
     ...instructionsText(planner),
@@ -54,9 +59,9 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
     [
       "Answer with one short sentence about the plan, then end with it exactly in this form, with nothing after it:",
       COMPACT_PLAN_FORMAT,
-      PLANNER_RULES,
+      tools ? toolPlanRules(PLANNER_RULES, workMode) : PLANNER_RULES,
       PLAN_SIZE_RULE,
-      "You cannot run tools or commands. Plan only work the agents can do by writing files.",
+      tools ? TOOL_PLANNER_NOTE : "You cannot run tools or commands. Plan only work the agents can do by writing files.",
       SPEC_FIRST_RULE,
       "Never name a file as a task's input or reference unless it is in the list of existing files below or an earlier task delivers it. Do not guess file names. If the code is not yet known, the first task must find it (by searching with the computer access it has, starting from the folder the brief names) and report the real paths in its brief; later tasks use what that brief found.",
     ].join("\n"),

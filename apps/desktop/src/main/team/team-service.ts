@@ -14,6 +14,7 @@ import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/regi
 import { agentWithModelsOff, parseModelsOff, toolModelsWithModelsOff, type ModelsOff } from "../model-switches";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
 import { extractPlan, plannerPromptParts } from "./planner";
+import { planningWorkMode } from "./work-mode";
 import { chooseOrchestrator, LEVEL_PROMPT, readLevel, type OrchestratorChoice, type PlanPhase } from "../orchestrator";
 import { joinPrompt } from "./prompts";
 import { listFiles } from "./workspace";
@@ -883,7 +884,9 @@ export class TeamService {
       planner!.effort = planningEffort(efforts, planningEffortFloor(assessTask({ surface: "team", text: v.brief, discovery: true })), null);
     }
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()), parseRequest(v.request));
+    // Agent tools on: the work mode is chosen before the plan (work-mode.ts), and the Planner plans in its shape.
+    const work = planningWorkMode({ text: [parseRequest(v.request), v.brief].filter(Boolean).join("\n"), tools: v.agentTools === true, toolAgents: agents.filter((a) => adapterOf(this.adapters, a.tool).runsTools).length, need: assessTask({ surface: "team", text: v.brief, discovery: true }).need, maxParallel: agentsAtOnce(v.maxAgents) });
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()), parseRequest(v.request), work?.mode ?? null);
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });

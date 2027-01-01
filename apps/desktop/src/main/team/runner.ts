@@ -3,7 +3,8 @@ import { budgetSettings, CostReservations, estimateRequests, PLANNED_REQUESTS, R
 import { upstreamFamily } from "../quality-policy";
 import { EXPLICIT_ONLY, FRONTIER_ONLY, planningEffort } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
-import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
+import { chainInOrder, chooseRunMode, type ModeChoice, type ModeDecision } from "./team-mode";
+import type { WorkMode } from "./work-mode";
 import { createHash, randomUUID } from "node:crypto";
 import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
 import { enforceDependencies } from "./dependencies";
@@ -26,7 +27,7 @@ import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabili
 import { resolveHandoff, type LibraryReader, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
-import { belowNeed, effortFloor, floorNeed, routeModel, routingNeed, type ProjectNeed, type RoutingMode, type ToolModel } from "./routing";
+import { belowNeed, effortFloor, floorNeed, projectNeed, routeModel, routingNeed, type ProjectNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
@@ -49,7 +50,7 @@ import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText, WHOLE_JOB } from "./prompts";
 import { answerReviewerNeed, bottlenecks, NO_REVIEW_NEEDED, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
-import { copyLabel, CopyTooLarge, ToolCopy, toolDelivery } from "./tool-workspace";
+import { copyLabel, CopyTooLarge, LOCKFILE, MANIFEST, ToolCopy, toolDelivery } from "./tool-workspace";
 import { refusedText, TOOL_CHECKS_NOTE, toolReviewParts, toolSummary, toolWorkerPromptParts } from "./tool-prompts";
 // Tool mode: the folder a request runs in (the agent's own copy of the project), and whether it continues the agent's
 // conversation there (the lead builder's persistent copy).
@@ -129,7 +130,7 @@ const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
   | { type: "check"; check: string; ok: boolean; note: string; mode: "docker" | "local" }
-  | { type: "mode"; mode: "solo" | "team"; why: string; source: "auto" | "you"; shape: { tasks: number; parts: number; crossDependencies: number; files: number } }
+  | { type: "mode"; mode: "solo" | "team"; why: string; source: "auto" | "you"; shape: { tasks: number; parts: number; crossDependencies: number; files: number }; work?: WorkMode; lead?: string[] }
   | { type: "dependency-added"; taskId: string; dependsOn: string; file: string; reason: string }
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
@@ -1638,7 +1639,7 @@ The user answered: ${q.answer}`);
   }
 
   preview() {
-    const solo = this.o.mode && chooseMode(this.o.plan, this.o.mode).mode === "solo";
+    const solo = this.o.mode && (this.mode ?? chooseRunMode(this.o.plan, this.o.mode, this.workSignals())).mode === "solo";
     return this.o.plan.tasks.map(task => {
       const workers = this.candidates(task).filter(a => a.ready !== false);
       const worker = workers[0];
@@ -1801,8 +1802,10 @@ The user answered: ${q.answer}`);
     const named = (a: TeamAgent) => a.id === task.agentId || a.name.toLowerCase() === task.agent?.toLowerCase() || a.id === this.pin.get(task.id) || a.id === this.selected.get(task.id);
     const able = workers.filter((a) => a.ready !== false && (!this.exhausted.has(a.tool) || (this.pooled(a) && this.poolLeft())) && (named(a) || !this.paidStandIn(a, needsOf(task))));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
-    // Step 4, solo mode: the one builder takes every task it qualifies for.
-    if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {
+    // Step 4, solo mode: the one builder takes every task it qualifies for. With a lead and specialists (work-mode.ts), the
+    // lead builder takes the skeleton and the closing tasks; the specialist tasks go to the team as usual.
+    const leadTask = this.isLeadTask(task);
+    if (leadTask && !this.pin.has(task.id)) {
       const solo = this.soloAgent ? able.find((a) => a.id === this.soloAgent) : undefined;
       if (solo) {
         if (!this.locks.claim(solo.id, task.id)) return { queued: `Queued: waiting for ${solo.name}, the run's one builder.` };
@@ -1814,7 +1817,11 @@ The user answered: ${q.answer}`);
     const pinned = this.pin.get(task.id);
     const wanted = pinned ? able.find((a) => a.id === pinned) : task.agentId || task.agent ? able[0] : undefined;
     const keep = wanted && (wanted.id === task.agentId || wanted.name.toLowerCase() === task.agent?.toLowerCase() || wanted.id === pinned);
-    const choices = keep ? [wanted!] : able;
+    // The lead builder, chosen once: an agent that works with tools when there is one (tool mode).
+    // A specialist area goes to another agent than the lead builder when one can take it, so the lead is free to integrate.
+    const specialist = !leadTask && this.mode?.work === "lead_specialists" && this.soloAgent;
+    const choices = keep ? [wanted!] : leadTask && !this.soloAgent && this.o.agentTools ? [...able.filter((a) => this.runsTools(a)), ...able.filter((a) => !this.runsTools(a))]
+      : specialist ? [...able.filter((a) => a.id !== this.soloAgent), ...able.filter((a) => a.id === this.soloAgent)] : able;
     const free = choices.find((a) => this.locks.claim(a.id, task.id));
     if (!free) {
       const busy = choices.map((a) => `${a.name}${this.locks.owner(a.id) ? ` (on ${this.locks.owner(a.id)})` : ""}`).join(", ");
@@ -1822,8 +1829,26 @@ The user answered: ${q.answer}`);
     }
     this.holder.set(task.id, free.id);
     this.holderOf.set(task.id, free.id);
-    if (this.mode?.mode === "solo" && !this.soloAgent) this.soloAgent = free.id;
+    if (leadTask && !this.soloAgent) this.soloAgent = free.id;
     return { agent: free, workers: [free, ...workers.filter((a) => a !== free)] };
+  }
+
+  // The tasks the run's lead builder does (soloAgent): every task in solo mode; with a lead and specialists (work-mode.ts),
+  // the skeleton and the closing tasks the mode decision named.
+  private isLeadTask(task: PlanTask): boolean {
+    if (this.mode?.mode === "solo") return true;
+    return !task.open && this.mode?.work === "lead_specialists" && Boolean(this.mode.lead?.includes(task.id));
+  }
+
+  private runsTools(agent: TeamAgent): boolean {
+    return Boolean(adapterOf(this.o.adapters, agent.tool).runsTools);
+  }
+
+  // What the work mode is decided from (work-mode.ts): undefined with agent tools off, so the plan's shape decides as before.
+  private workSignals(): { tools: boolean; toolAgents: number; need: ProjectNeed["need"]; maxParallel: number; requests: number } | undefined {
+    if (!this.o.agentTools) return undefined;
+    const toolAgents = this.team().filter((a) => a.ready !== false && this.runsTools(a)).length;
+    return { tools: true, toolAgents, need: (this.o.projectNeed ?? projectNeed(this.o.plan)).need, maxParallel: this.limits.maxParallel, requests: Math.max(0, this.requests.most - this.calls) };
   }
 
   private release(task: PlanTask): void {
@@ -1877,7 +1902,12 @@ The user answered: ${q.answer}`);
   // the lead builder keeps one copy for the whole run; in a team each task has its own.
   private toolCopyFor(task: PlanTask, agent: TeamAgent): { copy: ToolCopy; lead: boolean } | null {
     if (!this.o.agentTools || !adapterOf(this.o.adapters, agent.tool).runsTools) return null;
-    const lead = this.mode?.mode === "solo";
+    // The lead builder's tasks (work-mode.ts: every task in lead mode; the skeleton and the closing tasks with specialists)
+    // run in its one copy, with its conversation continued. A specialist's copy is made from the project as it is when
+    // its task starts, so it builds on the lead's skeleton; the lead's copy is brought up to date with the merged
+    // specialist deliveries (sync) before its closing task.
+    const lead = this.isLeadTask(task) && agent.id === this.soloAgent;
+    if (lead) this.widenLeadTask(task);
     let copy = lead ? this.leadCopy : this.taskCopies.get(task.id);
     try {
       if (copy) copy.sync(this.o.workspace);
@@ -1898,6 +1928,17 @@ The user answered: ${q.answer}`);
     this.bases.show(task.id, paths);
     for (const p of paths) this.bases.setBuilt(task.id, p, undefined);
     return { copy, lead };
+  }
+
+  // Whole-product responsibility: a lead task may also change what the tasks before it wrote (the lead's own earlier tasks,
+  // or the specialists' areas it integrates), as researched files are (task.extra): it delivers only those it changes.
+  private widenLeadTask(task: PlanTask): void {
+    const own = new Set(writeSet(task));
+    const earlier = ancestors(this.o.plan, task).filter((t) => ["done", "unverified", "reviewing"].includes(this.status.get(t.id) ?? ""))
+      .flatMap((t) => [...(this.outputs.get(t.id)?.files ?? t.deliverables), ...(t.extra ?? [])]).filter((p) => !own.has(p.toLowerCase()) && safeRelativePath(p) === p);
+    const there = fileVersions(this.o.workspace, [...new Set(earlier)]);
+    const added = [...new Set(earlier)].filter((p) => there.get(p.toLowerCase()));
+    if (added.length) task.extra = [...(task.extra ?? []), ...added];
   }
 
   // Tool mode: a reviewer's own copy of the project with the delivery applied. It may run the tests, build and start the
@@ -2143,7 +2184,7 @@ The user answered: ${q.answer}`);
         }
         if (tool) {
           // No answer format for files and no context requests: the agent reads and changes its copy itself.
-          const parts = toolWorkerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, workSkills, (p) => tool.copy.has(p), task.open ? existing : []);
+          const parts = toolWorkerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, workSkills, (p) => tool.copy.has(p), task.open ? existing : [], tool.lead ? "lead" : this.mode?.work === "lead_specialists" && !this.isLeadTask(task) ? "specialist" : undefined);
           const toolExtra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task)].filter(Boolean).join("\n");
           const toolText = [parts.text, toolExtra, resume].filter(Boolean).join("\n\n");
           text = await this.ask(worker, { stable: parts.stable, text: toolText }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: { tools: parts.stable.length + 2 + toolText.length }, tools: { folder: tool.copy.dir, session: tool.lead } });
@@ -2258,7 +2299,16 @@ The user answered: ${q.answer}`);
       // files (and deletions, and files that are not text) are not applied and are put back in the copy.
       let answer: ReturnType<typeof parseFiles>;
       if (tool) {
-        const delivery = toolDelivery(task, tool.copy, tool.copy.changes());
+        // Dependencies an agent added (package.json, the lockfile) are merged in; the lead builder may add new files that
+        // no other task delivers (tool-workspace.ts toolDelivery). Both are then this task's to write, as task.extra.
+        const taken = new Set(plan.tasks.filter((t) => t.id !== task.id).flatMap((t) => writeSet(t)));
+        const delivery = toolDelivery(task, tool.copy, tool.copy.changes(), { workspace, dependencies: true, ...(tool.lead ? { create: { taken } } : {}) });
+        if (delivery.added.length) {
+          task.extra = [...(task.extra ?? []), ...delivery.added.filter((p) => !writeSet(task).includes(p.toLowerCase()))];
+          this.bases.show(task.id, delivery.added);
+          this.notices.push(`${task.title}: also delivers ${delivery.added.join(", ")} (${delivery.added.some((p) => /package\.json$|lock/i.test(p)) ? "dependencies it added, merged with the project's" : "new files by the lead builder"}).`);
+        }
+        for (const note of delivery.notes) this.notices.push(`${task.title}: merged dependencies, ${note}.`);
         const refused = refusedText(delivery.refused);
         if (refused) {
           tool.copy.revert(workspace, delivery.refused.map((r) => r.path));
@@ -2266,7 +2316,7 @@ The user answered: ${q.answer}`);
         }
         // The copy holds the agent's unwritten work from an earlier attempt, so nothing is kept apart from it.
         partial.clear();
-        answer = { summary: [toolSummary(text), refused].filter(Boolean).join("\n\n"), files: delivery.files, edits: [] };
+        answer = { summary: [toolSummary(text), refused, delivery.notes.length ? `Dependencies merged with the project's, keeping its values where they differ: ${delivery.notes.join(" ")}` : null].filter(Boolean).join("\n\n"), files: delivery.files, edits: [] };
       } else answer = parseFiles(text);
       const { summary, files: whole, edits } = answer;
       // Edit blocks apply, in code, to the last submitted version of a file, else the project file (edits.ts).
@@ -3090,7 +3140,10 @@ The user answered: ${q.answer}`);
   private noteReads(task: PlanTask, resolved: ResolvedHandoff): void {
     if (task.open) return;
     const writes = new Set(writeSet(task));
-    const sources = resolved.attachments.filter((a) => !writes.has(a.path.toLowerCase()) && !GRANTED_REF.test(a.path));
+    // Tool mode: the dependency manifest and lockfile are merged, not written over (tool-workspace.ts toolDelivery), so a
+    // sibling that adds a library does not send this task back to redo its work.
+    const merged = (p: string) => Boolean(this.o.agentTools) && (MANIFEST.test(p) || LOCKFILE.test(p));
+    const sources = resolved.attachments.filter((a) => !writes.has(a.path.toLowerCase()) && !GRANTED_REF.test(a.path) && !merged(a.path));
     const fallback = fileVersions(this.o.workspace, sources.filter((a) => !a.version).map((a) => a.path));
     this.readSeen.set(task.id, new Map(sources.map((a) => [a.path, a.version ?? fallback.get(a.path.toLowerCase()) ?? null])));
   }
@@ -4837,9 +4890,10 @@ The user answered: ${q.answer}`);
       emit({ type: "dependency-added", taskId: d.taskId, dependsOn: d.dependsOn, file: d.file, reason: d.reason });
     }
     // Step 4: the team size fits the task. Solo: the tasks one after another, preferably by one builder.
+    // Agent tools on: the work mode (work-mode.ts) decides: one lead builder, or a lead with specialists (team-mode.ts).
     if (this.o.mode && !this.mode) {
-      this.mode = chooseMode(plan, this.o.mode);
-      emit({ type: "mode", mode: this.mode.mode, why: this.mode.why, source: this.mode.source, shape: this.mode.shape });
+      this.mode = chooseRunMode(plan, this.o.mode, this.workSignals());
+      emit({ type: "mode", mode: this.mode.mode, why: this.mode.why, source: this.mode.source, shape: this.mode.shape, ...(this.mode.work ? { work: this.mode.work } : {}), ...(this.mode.lead?.length ? { lead: this.mode.lead } : {}) });
       if (this.mode.mode === "solo") chainInOrder(plan);
     }
     // No qualified agent for a task (capability or permission, phase 3): that task is blocked with what is missing, and
