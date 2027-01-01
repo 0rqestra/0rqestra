@@ -18,7 +18,7 @@ import { isModelOff, parseModelsOff, statusesWithModelsOff, type ModelsOff } fro
 import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { adviseAssessment, atLeast, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, atLeast, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, planningEffort, planningEffortFloor, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
@@ -215,9 +215,16 @@ function chatTask(text: string, attachments: { kind: string }[], history: ChatTu
 export function autoModelChoice(provider: ToolId, payload: { text: string; history: ChatTurn[] }, attachments: boolean | { kind: string }[], statuses: ProviderStatus[], router: IntelligentRouter = new IntelligentRouter(), purpose: "reply" | "planning" = "reply", assessment?: RouteAssessment): { model: string | null; effort: string | null; choice?: RoutingChoice | null } {
   const candidates = modelCandidates(provider, statuses);
   if (!candidates.length) return { model: null, effort: null, choice: null };
-  const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true } : {}), ...(provider === "conn_orqestraai" ? { qualityFirst: true } : {}) };
+  const task = { ...chatTask(payload.text, Array.isArray(attachments) ? attachments : attachments ? [{ kind: "image" }] : [], payload.history), ...(purpose === "planning" ? { discovery: true, planning: true } : {}), ...(provider === "conn_orqestraai" ? { qualityFirst: true } : {}) };
   const choice = router.choose(task, candidates, assessment ? { assessment } : {});
   return choice ? { model: choice.model, effort: choice.effort, choice } : { model: null, effort: null, choice: null };
+}
+
+// The reasoning level for a plan on a model that was already chosen (the Lead, or the person's model with its level
+// left open): raised to the planning floor for this assessment (planningEffortFloor), never lowered.
+export function planEffortOn(provider: ToolId, model: string | null, effort: string | null, assessment: { score: number; advice?: RouteAssessment["advice"] | undefined }, statuses: ProviderStatus[]): string | null {
+  const efforts = statuses.find((item) => item.provider === provider)?.models.find((m) => m.id === model)?.efforts;
+  return planningEffort(efforts, planningEffortFloor(assessment), effort);
 }
 
 // The models one connected provider offers, as the router's candidates (Auto and the Lead use the same list).
@@ -834,6 +841,7 @@ export class ChatService {
             // How hard the planning is, whatever words the request uses: the quick check's verdict when it was asked
             // (asked now if it was not and one is available), and never light, since the answering model itself
             // decided this is work for a plan. The rules alone are only the starting point.
+            const planRules = (base: RouteAssessment | null | undefined = advisedAssessment): RouteAssessment => atLeast(base ?? this.router.assess({ ...answerTask, discovery: true }), 1.5, "planning work the answering model asked for");
             const planAssessment = async (): Promise<RouteAssessment> => {
               let base = advisedAssessment;
               if (!base && this.advisor && paidByOrqestra) {
@@ -842,9 +850,15 @@ export class ChatService {
                 checkCost += advice?.costMicros ?? 0;
                 base = adviseAssessment(rulesNow, advice);
               }
-              return atLeast(base ?? this.router.assess({ ...answerTask, discovery: true }), 1.5, "planning work the answering model asked for");
+              return planRules(base);
             };
-            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning", await planAssessment());
+            // Every plan reasons at least at the planning floor (high for substantial work, xhigh for exceptional work),
+            // whoever writes it. Only a level the person chose themselves, with their model, is kept as it is.
+            const personChoseEffort = !(payload.model === AUTO || routed) && Boolean(payload.effort);
+            // The Lead's plan: judged by the planning work, or by the Lead's own decision when that rated it higher.
+            const leadPlanAssessment = (): RouteAssessment => { const rules = planRules(); return rules.score > leadDecision!.choice.score ? rules : leadDecision!.choice; };
+            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: planEffortOn(tool, leadDecision!.choice.model, leadDecision!.choice.effort, leadPlanAssessment(), statuses()) }
+              : (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: personChoseEffort ? selectedEffort : planEffortOn(tool, selectedModel, selectedEffort ?? null, planRules(), statuses()) } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning", await planAssessment());
             const planModel = planChoice.model ?? selectedModel;
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             // A plan may name Library files, but no more are asked for while planning.

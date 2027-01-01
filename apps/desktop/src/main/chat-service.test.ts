@@ -218,6 +218,43 @@ describe("Auto picks the model", () => {
     expect(asked).toEqual([{ model: "haiku", effort: "low" }, { model: "sonnet", effort: "low" }]);
   });
 
+  it("plans substantial work at the planning floor on every AI company, and keeps a level the person chose", async () => {
+    const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+    const E = ["low", "medium", "high", "xhigh"];
+    const run = async (more: Record<string, unknown>) => {
+      const asked: { model: string | null; effort: string | null }[] = [];
+      const replies = ["<orqestra-plan-needed/>", "Plan."];
+      const adapter = { id: "codex", status: async () => ({ provider: "codex", name: "Codex", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [{ id: "gpt-6.2-astra", efforts: E }, { id: "gpt-6.2-sol", efforts: E }, { id: "gpt-6-luna", efforts: E }], limits: [], problem: null }), chat: (r: { model: string | null; effort: string | null }) => {
+        asked.push({ model: r.model, effort: r.effort });
+        const text = replies.shift() ?? "Plan.";
+        return { events: (async function* () { yield { type: "completed", text, usage: null, limits: [] }; })(), stop() {} };
+      } };
+      const { ChatService } = await import("./chat-service.js");
+      const service = new ChatService({ claude: adapter, codex: adapter } as never, () => "/tmp");
+      await service.providers(true);
+      await new Promise<void>((resolve) => service.start({ ...valid, provider: "codex", history: [], text: RACE, ...more }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
+      return asked;
+    };
+    // Auto: the reply is routed cheaply, the plan of the racing game reasons at xhigh.
+    const auto = await run({ model: "auto" });
+    expect(auto[0]!.effort).toBe("low");
+    expect(auto[1]!.effort).toBe("xhigh");
+    // The person's model with the level left open: the plan is raised to the floor on that model.
+    expect((await run({ model: "gpt-6.2-sol", effort: null }))[1]).toEqual({ model: "gpt-6.2-sol", effort: "xhigh" });
+    // The person's model and level: kept as chosen.
+    expect((await run({ model: "gpt-6.2-sol", effort: "medium" }))[1]).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
+  });
+
+  it("a plan on an already chosen model (the Lead) is raised to the planning floor, never lowered", async () => {
+    const { planEffortOn } = await import("./chat-service.js");
+    const statuses = [{ provider: "codex", models: [{ id: "gpt-6.2-astra", efforts: ["low", "medium", "high", "xhigh"] }, { id: "gpt-6-luna", efforts: ["low", "medium", "high"] }] }] as never;
+    expect(planEffortOn("codex", "gpt-6.2-astra", "low", { score: 4 }, statuses)).toBe("xhigh");
+    expect(planEffortOn("codex", "gpt-6.2-astra", "low", { score: 2.5 }, statuses)).toBe("high");
+    expect(planEffortOn("codex", "gpt-6.2-astra", "low", { score: 1.5 }, statuses)).toBe("low");
+    expect(planEffortOn("codex", "gpt-6-luna", "medium", { score: 4 }, statuses)).toBe("high");
+    expect(planEffortOn("codex", "gpt-6.2-astra", "xhigh", { score: 2 }, statuses)).toBe("xhigh");
+  });
+
   it("passes the project's memory on, within limits", async () => {
     const { parseSend } = await import("./chat-service.js");
     expect(parseSend({ ...valid, memory: ["Appen ska vara på svenska"] }).memory).toEqual(["Appen ska vara på svenska"]);

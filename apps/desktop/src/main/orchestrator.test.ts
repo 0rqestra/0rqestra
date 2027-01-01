@@ -68,4 +68,24 @@ describe("orchestrator to orchestrator", () => {
     expect(complexityOf(a, HEAVY, { level: 3, why: "" })).toBe(4);
     expect(complexityOf(a, NORMAL, { level: 3, why: "" })).toBe(3);
   });
+
+  it("the Planner writes a plan for substantial work at high or xhigh on any AI company; the first rating stays on its own level", () => {
+    const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+    const E = ["low", "medium", "high", "xhigh"];
+    const codex = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"].map((model) => ({ provider: "codex", model, efforts: E }));
+    // Rated hard (4 of 5): the first orchestrator plans itself, at xhigh, since the rules put the racing game at the frontier.
+    const hard = chooseOrchestrator(router, task(RACE), codex, { advice: { level: 4, why: "many parts" } })!;
+    expect(hard.escalated).toBe(false);
+    expect(hard.first.effort).toBe("medium");
+    expect(hard.planner).toMatchObject({ model: hard.first.model, effort: "xhigh" });
+    // Rated very hard: the top orchestrator plans, at xhigh.
+    const top = chooseOrchestrator(router, task(RACE), codex, { advice: { level: 5, why: "" } })!;
+    expect(top.escalated).toBe(true);
+    expect(top.planner.effort).toBe("xhigh");
+    // A model whose levels end at high plans at high; small work keeps the first orchestrator's own level.
+    const capped = chooseOrchestrator(router, task(RACE), codex.map((c) => ({ ...c, efforts: ["low", "medium", "high"] })), { advice: { level: 4, why: "" } })!;
+    expect(capped.planner.effort).toBe("high");
+    const small = chooseOrchestrator(router, task(NORMAL), codex, { advice: { level: 2, why: "" } })!;
+    expect(small.planner).toEqual(small.first);
+  });
 });

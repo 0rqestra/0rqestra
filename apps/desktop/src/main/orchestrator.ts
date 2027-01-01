@@ -7,7 +7,7 @@
 //    stronger model is available, the first orchestrator plans and says so.
 //
 // Pure: no model call here. The caller passes the first orchestrator's rating (advice) and emits the phases.
-import { FRONTIER_ONLY, FRONTIER_SCORE, type ComplexityAdvice, type IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, FRONTIER_ONLY, FRONTIER_SCORE, planningEffort, planningEffortFloor, type ComplexityAdvice, type IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { profileOf } from "./model-profiles";
 import { LEAD_QUALITY } from "./lead";
 
@@ -84,17 +84,24 @@ export function chooseOrchestrator(router: IntelligentRouter, task: RoutingTask,
   const text = task.message ?? task.text ?? "";
   const complexity = complexityOf(rules, text, options.advice);
   const escalateAt = Math.max(1, Math.min(5, options.escalateAt ?? 5));
+  // The first orchestrator rates the work at its own level; when it plans too, the plan reasons at least at the
+  // planning floor (planningEffortFloor), judged by the rules, or by its rating when that is higher.
+  const effortsOf = (model: string) => candidates.find((c) => c.model === model && c.provider === first.provider)?.efforts;
+  // The rating may lower the plan's floor no further than the rules put it (it can raise it).
+  const advised = options.advice ? adviseAssessment(rules, options.advice) : rules;
+  const judged = { ...advised, score: Math.max(rules.score, advised.score) };
+  const planningFirst = (why: string, score = judged.score): OrchestratorChoice => ({ first, planner: { ...first, effort: planningEffort(effortsOf(first.model), planningEffortFloor({ ...judged, score }), first.effort) }, escalated: false, complexity, why });
   if (complexity < escalateAt) {
-    return { first, planner: first, escalated: false, complexity, why: `${nameOf(first.model)} plans this itself: complexity ${complexity} of 5.` };
+    return planningFirst(`${nameOf(first.model)} plans this itself: complexity ${complexity} of 5.`);
   }
   // Step 2: the top orchestrator, in the person's order; the strongest by the router when none is named or offered.
   const heavy: RouteAssessment = { ...rules, score: Math.max(rules.score, FRONTIER_SCORE), requiredQuality: Math.max(rules.requiredQuality, 4.9) };
-  const tops = router.rank(task, candidates.filter((c) => isTop(c.model) && key(c) !== key(first)), { assessment: heavy, budgetMicros: options.budgetMicros ?? null });
+  const tops = router.rank({ ...task, planning: true }, candidates.filter((c) => isTop(c.model) && key(c) !== key(first)), { assessment: heavy, budgetMicros: options.budgetMicros ?? null });
   const order = options.top?.length ? options.top : [];
   tops.sort((a, b) => (order.includes(a.model) ? order.indexOf(a.model) : 99) - (order.includes(b.model) ? order.indexOf(b.model) : 99) || b.expectedQuality - a.expectedQuality);
   const chosen = tops[0];
   if (!chosen) {
-    return { first, planner: first, escalated: false, complexity, why: `Complexity ${complexity} of 5 calls for the top orchestrator, but none is available, so ${nameOf(first.model)} plans.` };
+    return planningFirst(`Complexity ${complexity} of 5 calls for the top orchestrator, but none is available, so ${nameOf(first.model)} plans.`, Math.max(judged.score, FRONTIER_SCORE));
   }
   return { first, planner: strip(chosen), escalated: true, complexity, why: `${nameOf(first.model)} judged complexity ${complexity} of 5 and handed the planning to ${nameOf(chosen.model)}.` };
 }

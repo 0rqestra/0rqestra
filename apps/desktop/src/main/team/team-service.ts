@@ -41,7 +41,7 @@ import { accessService } from "../access/registry";
 import { refreshKnownFiles } from "../workspace/run-folder";
 import type { LibraryView } from "../access/access-service";
 import { cliGraph } from "./graph";
-import type { ComplexityAdvice, IntelligentRouter, RoutingTask } from "../intelligent-routing";
+import { assessTask, planningEffort, planningEffortFloor, type ComplexityAdvice, type IntelligentRouter, type RoutingTask } from "../intelligent-routing";
 
 // Graphify for discovery tasks, when it is installed and the project has a graph (graph.ts).
 const CODE_GRAPH = cliGraph();
@@ -792,6 +792,12 @@ export class TeamService {
     const phase = (p: PlanPhase) => { try { onPhase?.(p); } catch { /* the window's view never stops planning */ } };
     const orchestration = await this.orchestrate(v, planner!, adapter, requestId, phase);
     if (orchestration) Object.assign(planner!, { model: orchestration.planner.model, effort: orchestration.planner.effort });
+    // A Planner with its model chosen but its reasoning level left open plans at the planning floor (high for
+    // substantial work, xhigh for exceptional work); a level the person chose is kept.
+    else if (!planner!.effort && planner!.model && planner!.model !== "auto" && planner!.model !== "default") {
+      const efforts = parseToolModels(v.toolModels)[planner!.tool]?.find((m) => m.id === planner!.model)?.efforts;
+      planner!.effort = planningEffort(efforts, planningEffortFloor(assessTask({ surface: "team", text: v.brief, discovery: true })), null);
+    }
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
     const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { adviseAssessment, assessTask, explainChoice, IntelligentRouter, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
+import { adviseAssessment, assessTask, explainChoice, FRONTIER_SCORE, IntelligentRouter, planningEffort, planningEffortFloor, RoutingTelemetry, type RoutingCandidate } from "./intelligent-routing.js";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
@@ -315,5 +315,67 @@ describe("product builds", () => {
   it("a team task that builds an ambitious page gets a strong model", () => {
     const a = assessTask({ surface: "team", text: "Hero section with lots of animations\nBuild a polished landing page\nindex.html" });
     expect(a.need).toBe("strong");
+  });
+});
+
+describe("planning effort floor, for every AI company", () => {
+  const RACE = "Bygg ett riktigt snyggt och avancerat 3D-racingspel med realistisk bilfysik, kuperad natur, flera racingbanor, datorstyrda motståndare och en professionell huvudmeny.";
+  const MEDIUM = "Bygg en enkel att-göra-app med React";
+  const SMALL = "Lägg till en knapp som exporterar listan som CSV.";
+  const QUESTION = "Vad är huvudstaden i Norge?";
+  const E = ["low", "medium", "high", "xhigh"];
+  // Codex-like candidates: subscription models (no prices), every level from low to xhigh.
+  const codex: RoutingCandidate[] = ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"].map((model) => ({ provider: "codex", model, efforts: E }));
+  const plan = (text: string) => ({ surface: "chat" as const, text, message: text, discovery: true, planning: true });
+  const router = () => new IntelligentRouter(new RoutingTelemetry());
+
+  it("the floor follows the assessment: none below 2, high from 2, xhigh from the frontier score or a 5 of 5 rating", () => {
+    expect(planningEffortFloor({ score: 1.5 })).toBeNull();
+    expect(planningEffortFloor({ score: 2 })).toBe("high");
+    expect(planningEffortFloor({ score: 3.4 })).toBe("high");
+    expect(planningEffortFloor({ score: 3.5 })).toBe("xhigh");
+    expect(planningEffortFloor({ score: 3, advice: { level: 5, why: "very hard" } })).toBe("xhigh");
+  });
+
+  it("a level is raised to the floor, or to the model's highest level, and never lowered", () => {
+    expect(planningEffort(E, "xhigh", "low")).toBe("xhigh");
+    expect(planningEffort(["low", "medium", "high"], "xhigh", "low")).toBe("high");
+    expect(planningEffort(["low", "medium"], "high", null)).toBe("medium");
+    expect(planningEffort([], "xhigh", null)).toBeNull();
+    expect(planningEffort(undefined, "high", "medium")).toBe("medium");
+    expect(planningEffort(E, "high", "xhigh")).toBe("xhigh");
+    expect(planningEffort(E, null, "low")).toBe("low");
+  });
+
+  it("plans an ambitious build (the racing game) at xhigh; the same message as a reply stays on the cheapest level", () => {
+    expect(assessTask(plan(RACE)).score).toBeGreaterThanOrEqual(FRONTIER_SCORE);
+    expect(router().choose(plan(RACE), codex)?.effort).toBe("xhigh");
+    const reply = { surface: "chat" as const, text: RACE, message: RACE, discovery: true };
+    expect(router().choose(reply, codex)?.effort).toBe("low");
+  });
+
+  it("plans a medium build at high", () => {
+    const score = assessTask(plan(MEDIUM)).score;
+    expect(score).toBeGreaterThanOrEqual(2);
+    expect(score).toBeLessThan(FRONTIER_SCORE);
+    expect(router().choose(plan(MEDIUM), codex)?.effort).toBe("high");
+  });
+
+  it("a small change or a quick question keeps a low level when planned", () => {
+    expect(router().choose(plan(SMALL), codex)?.effort).toBe("low");
+    expect(["low", "medium"]).toContain(router().choose(plan(QUESTION), codex)?.effort);
+  });
+
+  it("a model whose highest level is high plans the racing game at high; a model without levels keeps none", () => {
+    expect(router().choose(plan(RACE), [{ provider: "claude", model: "claude-opus-5-5", efforts: ["low", "medium", "high"] }])?.effort).toBe("high");
+    expect(router().choose(plan(RACE), [{ provider: "gemini", model: "gemini-default", efforts: [] }])?.effort).toBeNull();
+  });
+
+  it("a cheaper model capped below the floor does not undercut a model that reaches it", () => {
+    const claude: RoutingCandidate[] = [
+      { provider: "claude", model: "claude-opus-5-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { provider: "claude", model: "claude-sonnet-5-5", efforts: ["low", "medium", "high"] },
+    ];
+    expect(router().choose(plan(RACE), claude)).toMatchObject({ model: "claude-opus-5-5", effort: "xhigh" });
   });
 });
