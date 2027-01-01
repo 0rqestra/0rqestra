@@ -201,6 +201,11 @@ export function registerTeamIpc(
     fetchShared(payload);
     return service.preview(service.prepare(payload, { forPreview: true }));
   });
+  // Max quality (best-of.ts): whether the plan card may offer it for this team and plan, and about what it costs.
+  ipcMain.handle("team:max-quality", (event, payload: unknown) => {
+    guard(event);
+    return service.maxQuality(payload);
+  });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);
     const localId = (payload as { projectId?: unknown } | null)?.projectId;
