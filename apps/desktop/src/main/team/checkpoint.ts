@@ -123,7 +123,8 @@ export interface RunState {
   // before: the calls earlier runs of the chain used when this one started, so it can still say what it made itself.
   spent?: { calls: number; micros: number; before?: number };
   limits?: { requests: import("./request-budget").BudgetSettings; maxMicros?: number };
-  wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
+  // settled: team mode, the product's signature when the one review of the whole product last settled it (runner.ts).
+  wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }>; settled?: string };
 }
 
 export interface RunCheckpoint extends RunState {

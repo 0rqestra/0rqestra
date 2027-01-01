@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { autoStep } from './calm-run.mjs';
 import { parsePlan } from './live-chat.mjs';
-import { builtBefore, planScope, requestWords } from './plan-scope.mjs';
+import { builtBefore, planRequest, planScope, requestWords } from './plan-scope.mjs';
 
 // The racing game whose plan added a WebSocket server, identities and lobbies nobody asked for: such a plan no longer
 // starts by itself. The Manager is asked once to plan without them; after that the card names them and waits.
@@ -82,5 +82,31 @@ describe('the wiring', () => {
     expect(card).toContain('{!startedRunId && scope?.length > 0 && <NotAsked groups={scope} onReplan={onScopeReplan}/>}');
     expect(card).toContain("coord === 'warn' || scope?.length > 0 ? 'Start anyway'");
     expect(card).toContain('Plan without it');
+  });
+});
+
+// G9: the person's own words go with the plan to every agent and reviewer (main/team/plan.ts Plan.request).
+describe('the request that goes with a plan', () => {
+  const chat = [
+    { id: 'u0', kind: 'user', text: 'Build a login page' },
+    { id: 'r0', kind: 'team', run: { tasks: [] } },
+    { id: 'u1', kind: 'user', text: 'Now make a really beautiful racing game' },
+    { id: 'a1', kind: 'assistant', text: 'Which cars?' },
+    { id: 'u2', kind: 'user', text: 'Sports cars, go ahead' },
+    { id: 'u3', kind: 'user', auto: 'scope', text: 'Plan again without extras' },
+    { id: 'p1', kind: 'assistant', text: 'Plan' },
+  ];
+  it('is what the person wrote since the last run, without the app\'s own messages', () => {
+    expect(planRequest(chat, 'p1')).toBe('Now make a really beautiful racing game\n\nSports cars, go ahead');
+  });
+  it('falls back to their last message, and keeps the newest part when it is long', () => {
+    expect(planRequest([...chat.slice(0, 2), { id: 'p2', kind: 'assistant' }], 'p2')).toBe('Build a login page');
+    expect(planRequest([{ id: 'u', kind: 'user', text: `${'a'.repeat(50)}end` }, { id: 'p', kind: 'assistant' }], 'p', 10)).toBe('aaaaaaaend');
+    expect(planRequest([], 'p')).toBe('');
+  });
+  it('is sent when a plan is asked for and when it starts', () => {
+    const app = read('./App.jsx');
+    expect(app).toContain('modelsOff:modelsOffFor(projectId),request:planRequest(project.messages,assistantId),');
+    expect(app).toContain('modelsOff:modelsOffFor(projectId),request:planRequest(messagesOf(proj,chatOfMessage(proj,messageId)),messageId),team:');
   });
 });

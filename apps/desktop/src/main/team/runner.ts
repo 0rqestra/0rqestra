@@ -45,7 +45,7 @@ import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
-import { changesText, neededSkills, skillsText } from "./prompts";
+import { changesText, neededSkills, skillsText, WHOLE_JOB } from "./prompts";
 import { answerReviewerNeed, bottlenecks, NO_REVIEW_NEEDED, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { copyLabel, CopyTooLarge, ToolCopy, toolDelivery } from "./tool-workspace";
@@ -434,6 +434,8 @@ const UNRELIABLE_AFTER = 2;
 const USER_INPUT = "orqestra:user-input";
 // Solo mode: rounds of the one review of the whole job before its tasks fail.
 export const MAX_FINAL_ROUNDS = 2;
+// Team mode (G8): at most this much of the product's files in the one review of the whole product; the rest is named.
+export const WHOLE_PRODUCT_CHARS = 160_000;
 // What the builder gets to fix after the one review of the whole job did not approve it (solo mode).
 const wholeJobFindings = (reviewer: string, problems: string[]) => [`${reviewer} reviewed the whole job and did not approve it:`, ...problems, "Fix what concerns your files; keep the rest as it is."];
 // Step 2: an agent's conversation is started afresh past this much prompt text (about 60k tokens), and at most this much
@@ -663,6 +665,8 @@ export class TeamRun {
   // of them retries the whole job (retry).
   private readonly wholeJob = new Map<string, { fix: boolean; problems: string[]; reviewer: string }>();
   private readonly finalSeen = new Map<string, string>();
+  // Team mode (G8): the product's files when the one review of the whole product last settled it (productSignature).
+  private wholeSettled: string | null = null;
   // Step 3: who rejected a task's last reviewed version (and for which kinds of review), that version, and the tasks the
   // app itself sent back to line up with the project (a small follow-up).
   private readonly rejectedBy = new Map<string, string[]>();
@@ -820,6 +824,7 @@ export class TeamRun {
     if (r.wholeJob) {
       this.finalRounds = r.wholeJob.rounds;
       this.finalNotes = r.wholeJob.notes;
+      this.wholeSettled = r.wholeJob.settled ?? null;
       for (const [id, w] of Object.entries(r.wholeJob.rejected)) {
         if (this.status.get(id) !== "failed") continue;
         this.wholeJob.set(id, w);
@@ -871,7 +876,7 @@ export class TeamRun {
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros + this.costs.reserved), before: this.chainCalls },
         limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
-        ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
+        ...(this.finalRounds || this.wholeSettled ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob), ...(this.wholeSettled ? { settled: this.wholeSettled } : {}) } } : {}),
       });
     } catch {
       /* a checkpoint that cannot be written never stops the run */
@@ -3953,24 +3958,68 @@ The user answered: ${q.answer}`);
     return out;
   }
 
-  // Step 4, solo mode: one review of the whole job, after the integration and test checks, by one reviewer. Approved:
-  // every task waiting for it is done. Not approved: the tasks whose files the problems name (else the last one) fix
-  // them, and the reviewer re-checks the diff. At most MAX_FINAL_ROUNDS rounds; after that the tasks fail, never done.
+  // G8, team mode: the tasks the one review of the whole product looks at, once every task of the plan is finished (a
+  // product with a failed part is not whole) and at least two wrote files (one task's own review already saw all of it),
+  // and only when a file changed since that review last read it. Its rounds and their cap are the solo review's.
+  // A product whose parts all needed no reviewer (notes, a plain page: review by risk) gets none as a whole either, and a
+  // product the review settled (approved, or it could not run) is not reviewed again until a file changes; that is kept
+  // with the checkpoint (wholeSettled), so a resumed run does not repeat it.
+  private wholeProductTasks(): PlanTask[] {
+    if (this.mode?.mode !== "team") return [];
+    const tasks = this.o.plan.tasks.filter((t) => !t.open);
+    if (!tasks.length || tasks.length !== this.o.plan.tasks.length || !tasks.every((t) => ["done", "unverified"].includes(this.status.get(t.id) ?? ""))) return [];
+    const writers = tasks.filter((t) => (this.outputs.get(t.id)?.files.length ?? 0) > 0);
+    if (writers.length < 2) return [];
+    const signature = this.productSignature(writers);
+    if (signature === this.wholeSettled) return [];
+    if (!writers.some((t) => this.approvedBy.has(t.id))) { this.wholeSettled = signature; return []; }
+    return writers;
+  }
+
+  private productSignature(tasks: PlanTask[]): string {
+    const files = readFiles(this.o.workspace, [...new Set(tasks.flatMap((t) => this.outputs.get(t.id)?.files ?? []))], Number.MAX_SAFE_INTEGER);
+    const hash = createHash("sha256");
+    for (const f of [...files].sort((a, b) => a.path.localeCompare(b.path))) hash.update(`${f.path}\0${f.content}\0`);
+    return hash.digest("hex").slice(0, 32);
+  }
+
+  // Step 4: one review of the whole job, after the integration and test checks, by one reviewer: in solo mode the only
+  // review, in team mode (G8) the review of the whole product after each part passed its own, against the person's words,
+  // the brief and its rubric. Approved: every task waiting for it is done. Not approved: the tasks whose files the problems
+  // name (else the last one) fix them, and the reviewer re-checks the diff. At most MAX_FINAL_ROUNDS rounds; after that
+  // the tasks fail, never done.
   private async finalReview(): Promise<boolean> {
     this.finalDirty = false;
     const { plan, workspace } = this.o;
-    const waiting = plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
+    const teamMode = this.mode?.mode === "team";
+    const waiting = teamMode ? this.wholeProductTasks() : plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
     if (!waiting.length) return false;
     const last = waiting[waiting.length - 1]!;
     // The agents in the tree now: one removed during the run is never asked to fix the whole job.
     const now = this.team();
-    const builder = now.find((a) => a.id === this.soloAgent) ?? now.find((a) => a.id === this.holderOf.get(last.id)) ?? now.find((a) => a.role === last.role) ?? now[0] ?? this.o.agents[0]!;
+    // Team mode: the agent that built the most of it stands for the team (a reviewer is never the builder).
+    const holders = waiting.map((t) => this.holderOf.get(t.id)).filter((id): id is string => Boolean(id));
+    const most = [...new Set(holders)].sort((a, b) => holders.filter((h) => h === b).length - holders.filter((h) => h === a).length)[0];
+    const builder = now.find((a) => a.id === (teamMode ? most : this.soloAgent)) ?? now.find((a) => a.id === this.holderOf.get(last.id)) ?? now.find((a) => a.role === last.role) ?? now[0] ?? this.o.agents[0]!;
     const paths = [...new Set(waiting.flatMap((t) => this.outputs.get(t.id)?.files ?? []))];
-    const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
-    const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
-      handoff: { deliverable: plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []).slice(0, 24), verify: "" } };
-    const reviewer = this.reviewersFor(last, builder, 1).reviewers[0];
+    let files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+    // A team's product can be large: what fits one review, the rest named.
+    let left: string[] = [];
+    if (teamMode) {
+      let total = 0;
+      const fit = files.filter((f) => (total += f.content.length) <= WHOLE_PRODUCT_CHARS);
+      left = files.filter((f) => !fit.includes(f)).map((f) => f.path);
+      files = fit;
+    }
+    const whole: PlanTask = { id: WHOLE_JOB, title: teamMode ? "The whole product" : "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
+      handoff: { deliverable: teamMode ? `The whole product as the person will use it, its parts working together: ${plan.goal}` : plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []).slice(0, 24), verify: "" } };
+    const picked = this.reviewersFor(last, builder, 1);
+    // Team mode: a reviewer of another model family than the builders' when the team has one (fresh eyes on the whole).
+    const builtWith = new Set(waiting.map((t) => now.find((a) => a.id === this.holderOf.get(t.id))?.tool).filter(Boolean));
+    const first = picked.reviewers[0];
+    const reviewer = teamMode && first ? (picked.options.get(first.id) ?? [first]).find((a) => !builtWith.has(a.tool)) ?? first : first;
     if (!reviewer) {
+      if (teamMode) { this.wholeSettled = this.productSignature(waiting); return false; }
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, "No reviewer in the team, so the whole job was not checked."); }
       return false;
     }
@@ -3980,20 +4029,28 @@ The user answered: ${q.answer}`);
       return { path: f.path, content: f.content, diff: before === undefined ? null : unifiedDiff(f.path, before, f.content), isNew: before === undefined };
     }).filter((c) => !recheck || c.isNew || this.finalSeen.get(c.path.toLowerCase()) !== c.content);
     const evidence = [
-      `Delivered by ${builder.name}: ${files.map((f) => f.path).join(", ")}.`,
+      teamMode ? `Delivered by the team, each part approved in its own review: ${waiting.map((t) => `${t.id} (${now.find((a) => a.id === this.holderOf.get(t.id))?.name ?? t.role}: ${(this.outputs.get(t.id)?.files ?? []).join(", ")})`).join("; ")}.` : `Delivered by ${builder.name}: ${files.map((f) => f.path).join(", ")}.`,
+      ...(left.length ? [`Not shown, too long for one review: ${left.join(", ")}.`] : []),
       ...waiting.flatMap((t) => this.checksRun.get(t.id) ?? []).slice(-6).map((c) => `Check ${c.label} run by the app: ${c.ok ? "passed" : "failed"}.`),
       ...(this.integration ? [`Integration check: ${this.integration.note}`] : []),
       ...(this.tests ? [`The project's tests: ${this.tests.note}`] : []),
     ];
     const resolved = { handoff: whole.handoff!, attachments: [], earlier: waiting.map((t) => `Task ${t.id} (${t.title}): ${this.outputs.get(t.id)?.summary ?? ""}`), problems: [], provided: [], dependents: [], shared: this.sharedDocs() };
     this.o.emit({ type: "task", taskId: last.id, status: "reviewing", agentId: reviewer.id, attempt: this.finalRounds + 1, note: recheck ? "One review of the whole job: re-checking the fixes" : "One review of the whole job" } as TeamEvent);
-    const parts = reviewPromptParts(plan, whole, reviewer, builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck);
+    const parts = reviewPromptParts(plan, whole, reviewer, teamMode ? { id: "team", name: "The team", role: "several agents" } : builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck);
     let text: string;
     try {
       text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
     } catch (error) {
       // Stopped: the parts still wait for the review, and the run ends as stopped like any other.
       if (error instanceof Stopped) return false;
+      // Team mode: each part passed its own review, so they stay done; the card says the whole was not checked.
+      if (teamMode) {
+        if (error instanceof ProviderFailure && error.reason === "usage_limit" && !error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        this.wholeSettled = this.productSignature(waiting);
+        this.set(last, this.status.get(last.id) ?? "done", this.holderOf.get(last.id) ?? null, 0, `The review of the whole product could not run: ${(error as Error).message}`.slice(0, 300));
+        return false;
+      }
       if (error instanceof ProviderFailure && error.reason === "usage_limit") {
         if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
         for (const t of waiting) {
@@ -4029,6 +4086,7 @@ The user answered: ${q.answer}`);
     for (const t of review.approved ? waiting : [last]) this.o.emit({ type: "review", taskId: t.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
     for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
     if (review.approved) {
+      if (teamMode) this.wholeSettled = this.productSignature(waiting);
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
       return false;
     }
@@ -4037,8 +4095,10 @@ The user answered: ${q.answer}`);
     const named = (t: PlanTask) => (this.outputs.get(t.id)?.files ?? []).some((f) => review.problems.some((p) => p.includes(f) || p.includes(f.split("/").pop()!)));
     const owners = waiting.filter(named);
     const fix = owners.length ? owners : [last];
+    // Team mode: the parts that are not sent back stay done; the card of the one that carried the review says so.
+    if (teamMode && !fix.includes(last)) this.set(last, this.status.get(last.id) ?? "done", this.holderOf.get(last.id) ?? null, 0, `The review of the whole product sent ${fix.map((t) => t.id).join(", ")} back to fix.`);
     if (this.finalRounds <= MAX_FINAL_ROUNDS && !this.stopped && this.outOfBudget()) {
-      for (const t of waiting) {
+      for (const t of teamMode ? fix : waiting) {
         this.soloPending.delete(t.id);
         this.holdForBudget(t, wholeJobFindings(reviewer.name, review.problems));
       }
@@ -4046,7 +4106,7 @@ The user answered: ${q.answer}`);
     }
     if (this.finalRounds > MAX_FINAL_ROUNDS || this.stopped) {
       const rounds = `${this.finalRounds} review${this.finalRounds === 1 ? "" : "s"}`;
-      for (const t of waiting) {
+      for (const t of teamMode ? fix : waiting) {
         this.soloPending.delete(t.id);
         // The task names who built it (not the reviewer, who held it last), as a task the review of its own rejected.
         const author = now.find((a) => a.id === this.holderOf.get(t.id)) ?? builder;
@@ -4059,6 +4119,8 @@ The user answered: ${q.answer}`);
     }
     for (const t of fix) {
       const own = readFiles(workspace, this.outputs.get(t.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      // Team mode: a done part's fix is reviewed again like any redo (as sendVisual), before the whole is re-checked.
+      if (teamMode) { this.followUpRedo.add(t.id); if (!this.reviewedFiles.has(t.id)) this.reviewedFiles.set(t.id, own); }
       this.carryBack(t, wholeJobFindings(reviewer.name, review.problems), own);
       this.soloPending.delete(t.id);
       this.set(t, "waiting", null, 0, `The review of the whole job found problems: ${review.problems[0] ?? "Not approved."}`.slice(0, 300));
@@ -5035,7 +5097,7 @@ The user answered: ${q.answer}`);
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
           if (!this.stopped && !failure && this.connectDirty && this.connect()) continue;
           if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
-          if (!this.stopped && !failure && this.finalDirty) {
+          if (!this.stopped && !failure && (this.finalDirty || this.wholeProductTasks().length)) {
             // A part that waited for this review's approval runs next.
             if (await this.finalReview() || plan.tasks.some((t) => ["waiting", "queued"].includes(this.status.get(t.id) ?? ""))) continue;
           }

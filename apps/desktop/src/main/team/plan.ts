@@ -118,6 +118,9 @@ export interface Plan {
   addedDependencies?: AddedDependency[];
   // The product brief every agent and reviewer works toward (the plan's author writes it once for the whole job).
   brief?: PlanBrief;
+  // Trusted, attached after parsing (team-service.ts prepare), never read from the plan's own JSON: the person's own
+  // messages that led to this plan (parseRequest), so every worker and reviewer reads their words, not only a retelling.
+  request?: string;
 }
 
 // One vision and one quality bar for the whole job, so parts built by different agents and models fit together, and
@@ -129,8 +132,21 @@ export interface PlanBrief {
   quality: string[];
   // Features that were considered and left out because the user did not ask for them.
   notAsked: string[];
+  // The person's own words about quality and ambition ("really beautiful", "realistic physics"), quoted as they wrote
+  // them, and the level those words point at in plain words. Only what the person expressed: a plain request has none,
+  // and its reviews keep the first-version bar (prompts.ts reviewBar).
+  ambition?: PlanAmbition;
+}
+export interface PlanAmbition {
+  // Verbatim quotes from the person's messages, at most MAX_BRIEF_ITEMS of at most 200 characters.
+  words: string[];
+  // What the product is measured against, e.g. "comparable to a polished commercial racing game".
+  level: string;
 }
 export const MAX_BRIEF_ITEMS = 8;
+export const DEFAULT_AMBITION_LEVEL = "comparable to a polished commercial product of its kind";
+// The person's messages carried into a run (Plan.request): enough for a long request, small enough for every prompt.
+export const MAX_REQUEST_CHARS = 4000;
 
 // A brief the plan's author wrote, cleaned: text within limits, empty lists dropped. An unreadable brief is left out
 // rather than failing the plan (older plans and small changes have none).
@@ -142,8 +158,43 @@ export function parseBrief(value: unknown): PlanBrief | null {
   const vision = text(v.vision, 600);
   const quality = items(v.quality);
   const notAsked = items(v.notAsked);
-  if (!vision && !quality.length) return null;
-  return { vision: vision ?? "", quality, notAsked };
+  const ambition = parseAmbition(v.ambition);
+  if (!vision && !quality.length && !ambition) return null;
+  return { vision: vision ?? "", quality, notAsked, ...(ambition ? { ambition } : {}) };
+}
+
+// The brief's ambition: {"words": [...], "level": "..."}; a bare string or list is read as the words. No words, no
+// ambition: a level alone would be the plan author's own bar, not the person's.
+export function parseAmbition(value: unknown): PlanAmbition | null {
+  const text = (x: unknown, max: number) => (typeof x === "string" && x.trim() ? x.replace(/\s+/g, " ").trim().slice(0, max) : null);
+  const v = typeof value === "string" || Array.isArray(value) ? { words: value } : value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+  if (!v) return null;
+  const raw = typeof v.words === "string" ? [v.words] : Array.isArray(v.words) ? v.words : [];
+  const words = [...new Set(raw.map((w) => text(w, 200)).filter((w): w is string => Boolean(w)))].slice(0, MAX_BRIEF_ITEMS);
+  if (!words.length) return null;
+  return { words, level: text(v.level, 200) ?? DEFAULT_AMBITION_LEVEL };
+}
+
+// The person's own messages for Plan.request: text only, at most MAX_REQUEST_CHARS (the newest part kept, since the
+// window sends the messages oldest first and the last one is what the plan answers). Null when there is nothing.
+export function parseRequest(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  if (!clean) return null;
+  return clean.length > MAX_REQUEST_CHARS ? `…${clean.slice(clean.length - MAX_REQUEST_CHARS + 1)}` : clean;
+}
+
+// Ambition the person did not express is not kept: with their words at hand, each quote must appear in them (letters and
+// digits compared, case and punctuation ignored). Without the request (an older window, a benchmark) the brief stands.
+export function groundAmbition(brief: PlanBrief | undefined, request: string | null | undefined): PlanBrief | undefined {
+  if (!brief?.ambition || !request) return brief;
+  const norm = (x: string) => ` ${x.toLowerCase().normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const said = norm(request);
+  const words = brief.ambition.words.filter((w) => norm(w).trim() && said.includes(norm(w)));
+  const rest: PlanBrief = { vision: brief.vision, quality: brief.quality, notAsked: brief.notAsked };
+  if (!words.length) return rest.vision || rest.quality.length || rest.notAsked.length ? rest : undefined;
+  return { ...rest, ambition: { ...brief.ambition, words } };
 }
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
