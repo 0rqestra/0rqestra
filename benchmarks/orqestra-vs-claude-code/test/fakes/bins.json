@@ -1,0 +1,5 @@
+{
+  "claude": { "cmd": "node", "args": ["fake-claude.mjs"] },
+  "codex": { "cmd": "node", "args": ["fake-codex.mjs"] },
+  "orqestra": { "cmd": "node", "args": ["fake-orqestra.mjs"] }
+}
