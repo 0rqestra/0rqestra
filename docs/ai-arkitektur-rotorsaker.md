@@ -321,3 +321,9 @@ modeller har gjorts**, och ingenting är provat i den riktiga appen på Windows.
 
 **Nästa steg:** Philip kör det lilla programmet på Windows enligt `KORNING.md`: först baslinjen på `669733b4`, sedan
 `Philip`. Racingprompten × 4 spår × 3 upprepningar. Det kräver Philips godkännande av användningen (fas 2, steg 12).
+
+## Fortsättning: AI-motorstudien (2 januari 2027)
+
+En nattlig forsknings- och arkitekturstudie granskar motorn som byggdes i fas 0 och fas 1, jämför den med forskning och
+konkurrenter, och föreslår en enklare målarkitektur ("Verifierad byggare") och en mätplan. Se
+[`ai-motor-studie/README.md`](ai-motor-studie/README.md). Förslag, inte beslut.
